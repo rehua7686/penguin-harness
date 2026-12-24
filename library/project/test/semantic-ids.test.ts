@@ -88,6 +88,7 @@ describe("semantic ids", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const original = t.projectConfigService.writeInitialConfig;
     t.projectConfigService.writeInitialConfig = async () => {
+      t.projects.setup(); // Simulate a reload while the reservation is still pending.
       throw new Error("config write blew up");
     };
     try {
@@ -102,6 +103,10 @@ describe("semantic ids", () => {
     expect(
       t.db.prepare("SELECT 1 AS x FROM projects WHERE project_id = ?").get("flaky"),
     ).toBeUndefined();
+    expect(
+      t.db.prepare("SELECT 1 FROM scope_dentries WHERE name = ?").get("flaky"),
+    ).toBeUndefined();
+    expect(t.db.prepare("SELECT 1 FROM scope_trash WHERE name = ?").get("flaky")).toBeUndefined();
     expect((await admin.post("/api/projects", { projectId: "flaky", name: "x" })).status).toBe(201);
   });
 
@@ -125,6 +130,9 @@ describe("semantic ids", () => {
     await expect(fs.access(path.join(t.root, "projects", "flaky_agents"))).rejects.toThrow();
     expect(
       t.db.prepare("SELECT 1 AS x FROM projects WHERE project_id = ?").get("flaky_agents"),
+    ).toBeUndefined();
+    expect(
+      t.db.prepare("SELECT 1 FROM scope_trash WHERE name = ?").get("flaky_agents"),
     ).toBeUndefined();
     expect(
       (await admin.post("/api/projects", { projectId: "flaky_agents", name: "x" })).status,
