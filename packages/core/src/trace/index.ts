@@ -4,7 +4,9 @@ export { Writer, readTrace } from "./writer.js";
 export type { WriterOptions } from "./writer.js";
 export {
   findLatestTraceFile,
+  holdsContext,
   latestSessionId,
+  listTraceFiles,
   parseTraceLines,
   readTraceTolerant,
   resumeTrace,
