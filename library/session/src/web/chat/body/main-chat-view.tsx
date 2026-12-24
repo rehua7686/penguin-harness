@@ -45,6 +45,7 @@ export function createMainChatView(
     onDraftTextChange,
     onDraftHandoffChange,
     onDraftPendingModelChange,
+    draftBox,
     onDraftSkillsChange,
     inputHistory,
     turnThinkingLevel,
@@ -202,6 +203,7 @@ export function createMainChatView(
       initialSteeringSkills={sessionDraft.steeringSkills}
       onSkillsChange={onDraftSkillsChange}
       onHandoff={onHandoff}
+      box={draftBox}
       initialText={sessionDraft.text ?? ""}
       onTextChange={onDraftTextChange}
       history={inputHistory}
