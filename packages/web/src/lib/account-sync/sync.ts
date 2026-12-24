@@ -19,6 +19,11 @@
  * makes "the account wins" safe offline, across a crash, and for a draft too large for the
  * account (which stays pending, and so stays in the one browser it was typed in).
  *
+ * SEVERAL WINDOWS SHARE ONE CACHE AND ONE JOURNAL, and each has its own state. So when the
+ * account's answer arrives, a window leaves alone what the journal names by then (not sent yet)
+ * and what the cache holds differently from when it asked (perhaps sent already): both can be
+ * newer than the answer. It takes off the journal only what it sent itself.
+ *
  * THE ONE-TIME IMPORT. Before this, preferences and drafts lived only in the browser. The first
  * sign-in on a browser after the upgrade hands them to the account: its preferences when the
  * account holds none yet (marker `penguin.prefsImported`, one per browser, so a second account
@@ -140,12 +145,27 @@ function readJournal(userId: string): { prefs: PendingPref[]; drafts: string[] }
   }
 }
 
-function writeJournal(s: SyncState): void {
+/** Every unsent edit of this browser: this window's, and those its other windows noted. */
+function unsentEdits(s: SyncState): { prefs: Set<PendingPref>; drafts: Set<string> } {
+  const journal = readJournal(s.userId);
+  return {
+    prefs: new Set([...journal.prefs, ...s.prefs]),
+    drafts: new Set([...journal.drafts, ...s.drafts]),
+  };
+}
+
+/** Notes this window's pending edits and drops the `done` ones; other windows' entries stay. */
+function writeJournal(s: SyncState, done: readonly string[] = []): void {
+  const { prefs, drafts } = unsentEdits(s);
+  for (const name of done) {
+    if (name.startsWith("p:")) prefs.delete(name.slice(2) as PendingPref);
+    else drafts.delete(name.slice(2));
+  }
   rawSet(
     syncPendingKey(s.userId),
-    s.prefs.size === 0 && s.drafts.size === 0
+    prefs.size === 0 && drafts.size === 0
       ? null
-      : JSON.stringify({ prefs: [...s.prefs], drafts: [...s.drafts] }),
+      : JSON.stringify({ prefs: [...prefs], drafts: [...drafts] }),
   );
 }
 
@@ -207,12 +227,14 @@ function refusedForGood(err: unknown): boolean {
 
 /** Clears the names a successful send carried, unless they were edited again meanwhile. */
 function settle(s: SyncState, sent: ReadonlyMap<string, number>): void {
+  const done: string[] = [];
   for (const [name, edits] of sent) {
     if ((s.edits.get(name) ?? 0) !== edits) continue;
+    done.push(name);
     if (name.startsWith("p:")) s.prefs.delete(name.slice(2) as PendingPref);
     else s.drafts.delete(name.slice(2));
   }
-  writeJournal(s);
+  writeJournal(s, done);
 }
 
 async function sendPrefs(s: SyncState): Promise<void> {
@@ -303,57 +325,81 @@ function send(s: SyncState): Promise<void> {
 
 // ---------------------------------------------------------------------------- reading
 
+/** The cache as it stood when the account was asked (see SEVERAL WINDOWS above). */
+type AskedCache = ReadonlyMap<string, string>;
+
+function changedSince(asked: AskedCache, key: string): boolean {
+  return rawGet(key) !== (asked.get(key) ?? null);
+}
+
+/** Writes the account's values into the cache, except where the cache is newer than the answer. */
+function adopt(
+  asked: AskedCache,
+  writes: ReadonlyArray<[key: string, value: string | null]>,
+): void {
+  for (const [key, value] of writes) if (!changedSince(asked, key)) rawSet(key, value);
+}
+
 /**
  * Writes the account's preferences into the cache. Resolves once the account's background image
  * is in too, when the cached one was not it, so the first screen a new browser shows already has
  * the image (the caller's wait bounds this like the reads).
  */
-function applyPrefs(s: SyncState, account: UiPrefs): Promise<void> {
+function applyPrefs(s: SyncState, account: UiPrefs, asked: AskedCache): Promise<void> {
+  const unsent = unsentEdits(s).prefs;
   const plan = planPrefs(
     account,
     { getItem: rawGet },
     {
-      importing: rawGet(PREFS_IMPORTED_KEY) === null,
-      pending: s.prefs,
+      importing: !asked.has(PREFS_IMPORTED_KEY),
+      pending: unsent,
     },
   );
-  for (const [key, value] of plan.cache) rawSet(key, value);
-  if (plan.image === "drop") {
+  adopt(asked, plan.cache);
+  if (plan.image === "drop" && !changedSince(asked, BACKGROUND_IMAGE_KEY)) {
     rawSet(BACKGROUND_IMAGE_KEY, null);
     rawSet(BACKGROUND_IMAGE_ID_KEY, null);
   }
   for (const field of plan.upload) {
+    // Another window's edit: that window sends it.
+    if (unsent.has(field) && !s.prefs.has(field)) continue;
     s.prefs.add(field);
     markEdit(s, `p:${field}`);
   }
   rawSet(PREFS_IMPORTED_KEY, "1");
   writeJournal(s);
   noteAccountApplied();
-  return plan.image === "fetch" ? fetchImage(s) : Promise.resolve();
+  return plan.image === "fetch" ? fetchImage(s, asked) : Promise.resolve();
 }
 
 /** The account's image, fetched only when the one cached here is not it. */
-async function fetchImage(s: SyncState): Promise<void> {
+async function fetchImage(s: SyncState, asked: AskedCache): Promise<void> {
   try {
     const { image, imageId } = await api.getBackgroundImage();
-    // Signed out meanwhile, or an image picked here since: neither may be overwritten.
-    if (state !== s || s.prefs.has(BACKGROUND_IMAGE)) return;
-    rawSet(BACKGROUND_IMAGE_KEY, image);
-    rawSet(BACKGROUND_IMAGE_ID_KEY, image === null ? null : imageId);
+    // Signed out meanwhile, or an image picked since, here or in another window: neither may be
+    // overwritten. This window shows whichever image the cache now holds.
+    if (state !== s) return;
+    if (!unsentEdits(s).prefs.has(BACKGROUND_IMAGE) && !changedSince(asked, BACKGROUND_IMAGE_KEY)) {
+      rawSet(BACKGROUND_IMAGE_KEY, image);
+      rawSet(BACKGROUND_IMAGE_ID_KEY, image === null ? null : imageId);
+    }
     noteAccountApplied();
   } catch {
     // Not this time: the cached image stays, and the next sign-in compares again.
   }
 }
 
-function applyDrafts(s: SyncState, account: Record<string, unknown>): void {
+function applyDrafts(s: SyncState, account: Record<string, unknown>, asked: AskedCache): void {
+  const unsent = unsentEdits(s).drafts;
   const plan = planDrafts(account, cachedEntries(), {
     userId: s.userId,
-    importing: rawGet(draftsImportedKey(s.userId)) === null,
-    pending: s.drafts,
+    importing: !asked.has(draftsImportedKey(s.userId)),
+    pending: unsent,
   });
-  for (const [key, value] of plan.cache) rawSet(key, value);
+  adopt(asked, plan.cache);
   for (const key of plan.upload) {
+    // Another window's edit: that window sends it.
+    if (unsent.has(key) && !s.drafts.has(key)) continue;
     s.drafts.add(key);
     markEdit(s, `d:${key}`);
   }
@@ -389,6 +435,7 @@ export async function startAccountSync(userId: string): Promise<boolean> {
   state = s;
   writeJournal(s);
 
+  const asked = cachedEntries();
   // A read that fails, or answers with something malformed, leaves the cache as it is: the app
   // renders from it, and the next sign-in tries again.
   let signedOut = false;
@@ -397,12 +444,12 @@ export async function startAccountSync(userId: string): Promise<boolean> {
   };
   const prefsRead = api
     .getPrefs()
-    .then((res) => (state === s ? applyPrefs(s, res.prefs) : undefined))
+    .then((res) => (state === s ? applyPrefs(s, res.prefs, asked) : undefined))
     .catch(failed);
   const draftsRead = api
     .getDrafts()
     .then((res) => {
-      if (state === s && s.draftsOpen) applyDrafts(s, res.drafts);
+      if (state === s && s.draftsOpen) applyDrafts(s, res.drafts, asked);
     })
     .catch(failed);
   // The server's list, not the account's: it never fails the sign-in, and a failed read leaves
