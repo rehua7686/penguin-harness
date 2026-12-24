@@ -51,6 +51,7 @@ import { parseUserMessageBody } from "./user-message-body";
 import { interactiveReplyIndex } from "./a2ui-reply";
 import { readOnlyActions } from "./a2ui-answered";
 
+import { WaitingRow, awaitedAnswer, useAnswerRoom } from "./waiting-row";
 import { SessionWorkGroup, isWorkItem } from "./work-group";
 import { ElidedBodiesContext } from "./elided-body";
 import { HistoryTransferLine } from "./history-loading";
@@ -528,6 +529,11 @@ export function MessageStream({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [menuOpen, follow]);
 
+  // Where the answer will be, until the model sends the first of it (waiting-row.tsx); its room
+  // is kept before the snap below reads how tall the transcript is.
+  const awaited = awaitedAnswer(items, ctx.taskRunning);
+  useAnswerRoom(scrollRef, awaited !== null);
+
   // Layout effect (not useEffect): the stick-to-bottom snap must land before paint, otherwise
   // fast streams show the bottom edge "catching up" by the growth of each commit. Suppressed
   // during the animated return — the glide owns the scroll position until it arrives — and
@@ -715,7 +721,8 @@ export function MessageStream({
         // rides over the transcript's edge instead.
         className="anim-fade h-full overflow-y-auto px-[var(--stream-pad)] py-4 [--stream-pad:1rem] sm:pr-[clamp(var(--stream-pad),calc(2*var(--launcher-gutter,0px)_+_48rem_+_var(--stream-pad)_-_100%),var(--launcher-gutter,0px))] md:[--stream-pad:1.5rem]"
       >
-        <div className="mx-auto max-w-3xl">
+        {/* `flow-root`: the last margin counts in the column's own height, which useAnswerRoom keeps. */}
+        <div className="mx-auto flow-root max-w-3xl">
           {/* Top-of-history affordance: spinner while the previous window loads, a notice with
               Retry after a failure, and — once at least one window was backfilled — a quiet
               beginning-of-conversation marker when there is nothing older. Idle-with-more shows
@@ -781,6 +788,7 @@ export function MessageStream({
               <FindRevealContext.Provider value={revealedForFind}>
                 <ElidedBodiesContext.Provider value={ctx.bodies ?? null}>
                   <MessageItems items={items} ctx={ctx} />
+                  {awaited !== null && <WaitingRow key={awaited.id} awaited={awaited} />}
                 </ElidedBodiesContext.Provider>
               </FindRevealContext.Provider>
             </WorkspaceLinksProvider>
