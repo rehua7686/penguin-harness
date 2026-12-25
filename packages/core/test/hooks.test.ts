@@ -184,6 +184,19 @@ describe("script hooks", () => {
     await expect(runHookScript(hang, {}, { timeoutS: 0.2 })).rejects.toThrow(/timed out/);
   });
 
+  it("records no event for an answer that only holds notices back", async () => {
+    const holds = [{ notices: ["a", "b"], until: ["a"] }];
+    const outcome = await runStopHooks(
+      [
+        { name: "waiting", run: async () => ({ holds }) },
+        { name: "both", run: async () => ({ holds, reason: "said something, too" }) },
+      ],
+      stopInput(),
+    );
+    expect(outcome.holds).toMatchObject([...holds, ...holds]);
+    expect(outcome.events.map((e) => (e.payload as HookPayload).name)).toEqual(["both"]);
+  });
+
   it("parseStopHookResult keeps the contract's fields only, and scalars only in output", () => {
     expect(
       parseStopHookResult({
@@ -204,6 +217,15 @@ describe("script hooks", () => {
     expect(parseStopHookResult({ decision: "maybe", input: 5, subagent: { prompt: " " } })).toEqual(
       {},
     );
+    const groups = [{ notices: ["a", 1, "b"], until: ["a"] }, { notices: ["c"], until: [] }, null];
+    expect(parseStopHookResult({ hold_notices: groups })).toEqual({
+      holds: [{ notices: ["a", "b"], until: ["a"] }],
+    });
+    expect(parseStopHookResult({ decision: "continue", input: "x", calls_only: true })).toEqual({
+      decision: "continue",
+      input: "x",
+      callsOnly: true,
+    });
     expect(parseStopHookResult("nope")).toBeUndefined();
     expect(parseStopHookResult(null)).toBeUndefined();
   });

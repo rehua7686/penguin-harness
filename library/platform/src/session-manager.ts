@@ -1433,7 +1433,7 @@ export class SessionManager {
     if (options.abort) {
       const stopped =
         (this.entryStatusOf(id) !== "idle" && this.abortTask(id)) ||
-        managed?.abortBackgroundSubagentRun?.(id);
+        managed?.abortBackgroundSubagentRun?.(id, { goesOn: Boolean(options.prompt.trim()) });
       action = stopped
         ? "[subagent current run aborted]"
         : "[subagent was already idle; nothing to abort]";
@@ -2572,7 +2572,10 @@ export class SessionManager {
       return;
     }
     const hostedOwner = this.runningChildOwner(entry.sessionId);
-    if (hostedOwner && hostedOwner.runtime.abortBackgroundSubagentRun?.(entry.sessionId)) {
+    if (
+      hostedOwner &&
+      hostedOwner.runtime.abortBackgroundSubagentRun?.(entry.sessionId, { goesOn: true })
+    ) {
       this.denyChildApprovals(hostedOwner.entry, entry.sessionId);
     }
   }

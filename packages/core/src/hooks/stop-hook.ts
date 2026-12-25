@@ -12,7 +12,9 @@
  * answer is recorded as one `hook` event message, streamed and written to the Trace; the
  * injected input is not in the event, it is the user message that follows it. The first
  * `continue` wins; the Session refuses to continue after a cutoff or once its signal is
- * aborted (the answer is still recorded). A hook that throws is recorded with the error as
+ * aborted (the answer is still recorded). A hook whose flow runs several background tasks may
+ * also name completion notices that can wait for one another (`holds`); an answer that says only
+ * this is not recorded. A hook that throws is recorded with the error as
  * its reason and treated as having no opinion, so a broken hook never takes the run down.
  *
  * Hooks installed into an Agent's `agent_state/hooks/` are scripts run through
@@ -22,7 +24,7 @@
  */
 import { hookEvent } from "@prismshadow/amsp/records";
 import type { AmspRecord } from "@prismshadow/amsp/records";
-import type { ApproveFn } from "../interfaces/index.js";
+import type { ApproveFn, TaskEnding } from "../interfaces/index.js";
 import { errorMessage, failedAnswer } from "./answer.js";
 import type { PreToolUseHook } from "./tool-hook.js";
 import type { UserPromptHook } from "./prompt-hook.js";
@@ -35,6 +37,13 @@ export interface StopHookInput {
    * segment (compaction rotates to a new file). Absent for a Session without a Trace.
    */
   tracePath?: string;
+  /**
+   * The hook is asked before the model: the Task that just opened holds nothing but completion
+   * notices this hook had kept back (see NoticeHold), already in the Trace. The `input` of a
+   * `continue` goes to the model behind them; with `stop` the model is not asked, and gets them
+   * with its next request; without a decision it gets them as they are.
+   */
+  notices?: true;
   /** The run's abort signal. */
   signal?: AbortSignal;
 }
@@ -46,18 +55,36 @@ export interface HookSubagentRequest {
   agentId?: string;
 }
 
+/**
+ * Completion notices that can wait for one another. A background task that settles opens a turn
+ * of its own; a flow that starts several and can go on only when some of them are over names
+ * those: the Session keeps back their notices, and those of `notices`, until every task of
+ * `until` has settled, and then delivers them together. Tasks go by the id their notice carries
+ * (subagent_id, process_id). They open a Task of their own, never joining one that runs or a
+ * notice of another task, and the hook that kept them is asked before the model (see
+ * StopHookInput.notices). For a notice queued again after a restart nothing of this holds.
+ */
+export interface NoticeHold {
+  notices: string[];
+  until: string[];
+}
+
 /** A stop hook's answer; `undefined` (no answer) means "no opinion, nothing to record". */
 export interface StopHookResult {
   /** `continue` keeps the run going with `input` as the next Task's user text; `stop` lets it end. Omitted: the hook only leaves a record. */
   decision?: "continue" | "stop";
   /** With `continue`: the next Task's user input text (a `continue` without one cannot continue and is recorded as-is). */
   input?: string;
+  /** With `continue`: the next Task is over as soon as the tool calls of its first reply are answered, so the model says nothing about them (see TaskEnding). */
+  callsOnly?: true;
   /** One line for people — the `hook` event carries it (hosts render it). */
   reason?: string;
   /** The hook's own structured record, scalars only — the `hook` event carries it for hosts and the Trace. */
   output?: Record<string, string | number | boolean>;
   /** Work to hand off: a detached background child Session; its session id joins `output` as `session_id`. */
   subagent?: HookSubagentRequest;
+  /** Completion notices the Session keeps back for now, each group on its own. They stand until the hooks are asked again, after the next Task. */
+  holds?: NoticeHold[];
 }
 
 /** A named stop hook. The name identifies its `hook` events (e.g. `goal`, `continual-learning`). */
@@ -106,12 +133,22 @@ export interface SessionHooks {
 export interface StopHooksOutcome {
   events: AmspRecord[];
   next: string | null;
+  /** How the Task that `next` opens ends. */
+  ending: TaskEnding;
+  /** Whether a hook answered `stop`. */
+  stopped: boolean;
+  holds: StandingHold[];
+}
+
+/** A hold, and the hook that placed it. */
+export interface StandingHold extends NoticeHold {
+  hook: StopHook;
 }
 
 /**
  * Runs the stop hooks in registration order and turns every non-void answer into a `hook`
- * event. The first `continue` that carries an input decides the continuation; later ones are
- * recorded but not honored. A `subagent` request is handed to `spawn` and the child's session
+ * event. The first `continue` that carries an input decides the continuation; later
+ * ones are recorded but not honored. A `subagent` request is handed to `spawn` and the child's session
  * id recorded on the event (`output.session_id`), with the child's session_meta following the
  * event; a failed spawn, or no spawner, is recorded in the reason. A throwing hook is
  * recorded with the error as its reason.
@@ -123,6 +160,9 @@ export async function runStopHooks(
 ): Promise<StopHooksOutcome> {
   const events: AmspRecord[] = [];
   let next: string | null = null;
+  let ending: TaskEnding = {};
+  let stopped = false;
+  const holds: StandingHold[] = [];
   for (const hook of hooks) {
     let result: StopHookResult | void;
     try {
@@ -131,7 +171,15 @@ export async function runStopHooks(
       result = failedAnswer(err);
     }
     if (!result) continue;
-    if (result.decision === "continue" && next === null && result.input) next = result.input;
+    const { holds: kept, ...said } = result;
+    holds.push(...(kept ?? []).map((hold) => ({ ...hold, hook })));
+    // Keeping notices back is alone nothing to record.
+    if (kept && Object.keys(said).length === 0) continue;
+    if (result.decision === "stop") stopped = true;
+    if (result.decision === "continue" && next === null && result.input) {
+      next = result.input;
+      ending = result.callsOnly ? { callsOnly: true } : {};
+    }
     let output = result.output;
     let reason = result.reason;
     const childRecords: AmspRecord[] = [];
@@ -159,5 +207,5 @@ export async function runStopHooks(
       ...childRecords,
     );
   }
-  return { events, next };
+  return { events, next, ending, stopped, holds };
 }
