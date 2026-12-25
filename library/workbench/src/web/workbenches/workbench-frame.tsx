@@ -19,25 +19,30 @@
  * the host that shows it passes where it wants the page (`at`, the `src` fragment at first) and
  * hears the page's `penguin:location` and `penguin:navigate`. A page that posts neither is shown
  * as it always was. Its sound counts for its app, and its app's mute reaches it
- * (lib/frame-audio.ts).
+ * (lib/frame-audio.ts). A page that opts in (`titleRow`) says what stands on the window's top row
+ * in place of its own header (lib/frame-title-row.tsx).
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   forwardFrameKeys,
+  letFramePrint,
   PAGE_FRAME_SANDBOX,
   readDocumentTheme,
   themeWorkbenchFrame,
+  followAppearance,
   FILL_APP_MESSAGE,
   workbenchUiUrl,
   type WorkbenchTab,
   documentLangFor,
   useLocale,
+  useWallpaper,
   useTheme,
   stampFrameContext,
   useFrameLocation,
   type FrameLocation,
   locatedAppKey,
   useFrameAudio,
+  FrameTitleRow,
 } from "@prismshadow/penguin-web/internal";
 import { WorkbenchModelPicker } from "./workbench-model-picker";
 
@@ -48,12 +53,32 @@ interface FrameProps extends FrameLocation {
   projectId: string;
   agentId: string;
   tab: WorkbenchTab;
+  /** The app's name, until its page has said its title; the tab's may be another. */
+  name?: string;
   /** The page asked to fill the app; absent where it already does (the full page). */
   onFillApp?: () => void;
 }
 
-export function WorkbenchFrame({ projectId, agentId, tab, onFillApp, ...location }: FrameProps) {
-  const { dark, appliedTheme, accent, textSize, fontLatin, fontCjk } = useTheme();
+export function WorkbenchFrame({
+  projectId,
+  agentId,
+  tab,
+  name = tab.title,
+  onFillApp,
+  ...location
+}: FrameProps) {
+  const {
+    dark,
+    appliedTheme,
+    accent,
+    textSize,
+    fontLatin,
+    fontCjk,
+    fontMono,
+    ownFonts,
+    themePaint,
+  } = useTheme();
+  const wallpaper = useWallpaper() !== null;
   const lang = documentLangFor(useLocale().locale);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const src = useFrameLocation(frameRef, workbenchUiUrl(tab), location);
@@ -67,9 +92,9 @@ export function WorkbenchFrame({ projectId, agentId, tab, onFillApp, ...location
   const context = useRef({ lang, projectId });
   context.current = { lang, projectId };
   const applyTheme = useCallback(() => {
-    themeWorkbenchFrame(frameRef.current, readDocumentTheme(document));
+    themeWorkbenchFrame(frameRef.current, readDocumentTheme(document, wallpaper));
     stampFrameContext(frameRef.current, context.current);
-  }, []);
+  }, [wallpaper]);
   useEffect(() => {
     const id = requestAnimationFrame(applyTheme);
     return () => cancelAnimationFrame(id);
@@ -81,10 +106,14 @@ export function WorkbenchFrame({ projectId, agentId, tab, onFillApp, ...location
     textSize,
     fontLatin,
     fontCjk,
+    fontMono,
+    ownFonts,
+    themePaint,
     lang,
     projectId,
     tab.uiRev,
   ]);
+  useLayoutEffect(() => followAppearance(frameRef.current, applyTheme), [applyTheme]);
 
   // Until it has loaded and been themed the page paints the browser's white canvas, then its own
   // unstyled markup: it stays invisible over the app's background until the theme is on it, and
@@ -92,6 +121,7 @@ export function WorkbenchFrame({ projectId, agentId, tab, onFillApp, ...location
   // anyway rather than hidden forever.
   const frameKey = `${tab.tabId}@${tab.uiRev}`;
   const [shownKey, setShownKey] = useState<string | null>(null);
+  const [loads, setLoads] = useState(0);
   const detachKeys = useRef<() => void>(() => undefined);
   useEffect(() => () => detachKeys.current(), []);
   const onFrameLoad = useCallback(() => {
@@ -99,7 +129,9 @@ export function WorkbenchFrame({ projectId, agentId, tab, onFillApp, ...location
     // The page's keys reach the app too, so the palette still answers after focus moves into it.
     detachKeys.current();
     detachKeys.current = forwardFrameKeys(frameRef.current);
+    letFramePrint(frameRef.current);
     setShownKey(frameKey);
+    setLoads((n) => n + 1);
   }, [applyTheme, frameKey]);
   useEffect(() => {
     const id = setTimeout(() => setShownKey(frameKey), FRAME_REVEAL_TIMEOUT_MS);
@@ -120,13 +152,14 @@ export function WorkbenchFrame({ projectId, agentId, tab, onFillApp, ...location
     // No fill of its own: the page sits on the surface its host shows through (the window's
     // canvas, a wallpaper).
     <div className="flex h-full min-h-0 flex-col">
+      {tab.titleRow && <FrameTitleRow frame={frameRef} loads={loads} name={name} />}
       <iframe
         key={frameKey}
         ref={frameRef}
         onLoad={onFrameLoad}
         title={tab.title}
         src={src}
-        className={`min-h-0 flex-1 border-0 transition-opacity duration-150 motion-reduce:transition-none ${
+        className={`min-h-0 flex-1 border-0 transition-opacity motion-reduce:transition-none ${
           shownKey === frameKey ? "opacity-100" : "opacity-0"
         }`}
         sandbox={

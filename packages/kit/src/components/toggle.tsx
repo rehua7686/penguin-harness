@@ -1,0 +1,52 @@
+"use client"
+
+import { Toggle as TogglePrimitive } from "@base-ui/react/toggle"
+import { cva, type VariantProps } from "class-variance-authority"
+import { cn } from "../lib/utils"
+
+const toggleVariants = cva(
+  "pk-toggle group/toggle inline-flex items-center justify-center whitespace-nowrap outline-none not-aria-pressed:hover:bg-muted focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+  {
+    variants: {
+      variant: {
+        default: "pk-toggle-variant-default",
+        outline: "pk-toggle-variant-outline",
+      },
+      size: {
+        default: "pk-toggle-size-default",
+        sm: "pk-toggle-size-sm",
+        lg: "pk-toggle-size-lg",
+      },
+    },
+    defaultVariants: {
+      variant: "default",
+      size: "default",
+    },
+  }
+)
+
+function Toggle({
+  className,
+  variant = "default",
+  size = "default",
+  filled = false,
+  ...props
+}: TogglePrimitive.Props &
+  VariantProps<typeof toggleVariants> & {
+    /** Pressed, its outline icon is filled: a pin, a star. */
+    filled?: boolean
+  }) {
+  return (
+    <TogglePrimitive
+      data-slot="toggle"
+      className={cn(
+        toggleVariants({ variant, size }),
+        filled && "[&_svg]:transition-[fill] aria-pressed:[&_svg]:fill-current",
+        className
+      )}
+      {...props}
+    />
+  )
+}
+
+export { Toggle, toggleVariants }

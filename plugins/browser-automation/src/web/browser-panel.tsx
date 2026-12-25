@@ -23,7 +23,18 @@
  * (machine-relay.ts). The panel is this window's own browser for it, as for a local Session.
  */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Button, EmptyState, Waiting, useWindowShown } from "@prismshadow/penguin-ui";
+import { MonitorXIcon } from "lucide-react";
+import {
+  Button,
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+  Spinner,
+} from "@prismshadow/penguin-kit";
+import { useWindowShown } from "@prismshadow/penguin-ui";
 import type { SessionWorkbenchScope } from "@prismshadow/penguin-web-plugin";
 import { showWorkbenchGroup } from "./dock-scope";
 import { ManagedBrowserPages } from "./managed-browser-pages";
@@ -59,6 +70,7 @@ import { ImportDialog } from "./import-dialog";
 import { heavyTabMemory, loadWarningText } from "./load";
 import { NewTabPage } from "./new-tab-page";
 import { PageSizeMenu } from "./page-size-menu";
+import { PairingDialog } from "./pairing-dialog";
 import { useAutoFirstTab } from "./use-auto-first-tab";
 import { useBoxSize } from "./use-box-size";
 import { registerSlot, setSlotVisible } from "./slot-registry";
@@ -112,7 +124,13 @@ export function BuiltinBrowserPanel({
   active: boolean;
   scope?: SessionWorkbenchScope;
 }) {
-  const live = useSyncExternalStore(subscribeBrowser, browserState, browserState);
+  const now = useSyncExternalStore(subscribeBrowser, browserState, browserState);
+  // The store is the conversation's on screen. A panel drawn for one that is being left keeps that
+  // one's tabs until it is gone, rather than taking on the next one's.
+  const drawn = useRef<BrowserState | null>(null);
+  if (active) drawn.current = now;
+  const live =
+    !active && drawn.current !== null && drawn.current.scope !== now.scope ? drawn.current : now;
   const windowShown = useWindowShown();
   const desktop = live.backends?.some((entry) => entry.backend === "builtin" && entry.available);
   const native = scope !== undefined && desktop && live.supported && live.backend === "builtin";
@@ -124,7 +142,16 @@ export function BuiltinBrowserPanel({
   }, [native, active, windowShown, sessionId, projectId]);
   // A group needs the server's desktop capability before reading native tabs; standalone servers
   // use the account's Chrome surface below. A window that hosts no pages lists a local group's.
-  if (scope !== undefined && desktop === undefined) return <Waiting />;
+  if (scope !== undefined && desktop === undefined)
+    return (
+      <Empty className="h-full">
+        <EmptyHeader>
+          <EmptyMedia>
+            <Spinner aria-label={S.common.loading} />
+          </EmptyMedia>
+        </EmptyHeader>
+      </Empty>
+    );
   if (scope && scope.machineId === null && !native && desktop)
     return (
       <ManagedBrowserPages
@@ -141,7 +168,7 @@ export function BuiltinBrowserPanel({
   if (!builtinUsable(state)) {
     const standing = chrome === null ? null : chromeStanding(chrome);
     // There is a Chrome to switch to once one is paired, even while it is not connected (the
-    // Chrome surface then says how to reconnect it). None paired: pairing is in Settings.
+    // Chrome surface then says how to reconnect it). None paired: the pairing dialog opens here.
     const chromePaired = standing === "connected" || standing === "disconnected";
     const description = [
       unavailableDetail(state),
@@ -150,24 +177,39 @@ export function BuiltinBrowserPanel({
       .filter((line) => line !== undefined)
       .join(" ");
     return (
-      <div className="flex h-full min-h-0 items-center justify-center overflow-y-auto p-4">
-        <EmptyState
-          title={S.builtinBrowser.unavailableTitle}
-          {...(description !== "" ? { description } : {})}
-          {...(chromePaired
-            ? {
-                action: (
-                  <Button size="sm" onClick={() => void switchBrowserBackend("chrome")}>
-                    {S.builtinBrowser.useChrome}
-                  </Button>
-                ),
-              }
-            : {})}
-        />
-      </div>
+      <Empty className="h-full overflow-y-auto">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <MonitorXIcon />
+          </EmptyMedia>
+          <EmptyTitle>{S.builtinBrowser.unavailableTitle}</EmptyTitle>
+          {description !== "" && <EmptyDescription>{description}</EmptyDescription>}
+        </EmptyHeader>
+        {chromePaired && (
+          <EmptyContent>
+            <Button size="sm" onClick={() => void switchBrowserBackend("chrome")}>
+              {S.builtinBrowser.useChrome}
+            </Button>
+          </EmptyContent>
+        )}
+        {standing === "unpaired" && <ConnectChrome />}
+      </Empty>
     );
   }
   return <BrowserSurface state={state} active={active} {...(scope ? { group: scope } : {})} />;
+}
+
+/** The way to pair a Chrome, from the panel that has no browser of its own to show. */
+function ConnectChrome() {
+  const [pairing, setPairing] = useState(false);
+  return (
+    <EmptyContent>
+      <Button size="sm" onClick={() => setPairing(true)}>
+        {S.builtinBrowser.connectChrome}
+      </Button>
+      <PairingDialog open={pairing} onClose={() => setPairing(false)} />
+    </EmptyContent>
+  );
 }
 
 function BrowserSurface({
@@ -283,7 +325,8 @@ function BrowserSurface({
       <div
         ref={slotRef}
         data-testid="builtin-browser-viewport"
-        className={`relative min-h-0 flex-1 overflow-hidden ${tab?.viewport !== undefined ? "bg-surface-muted" : ""}`}
+        data-dock-slot="builtin-browser"
+        className={`relative min-h-0 flex-1 overflow-hidden ${tab?.viewport !== undefined ? "bg-muted" : ""}`}
       >
         {firstTabAvailable && (
           <div className="flex h-full items-center justify-center">
@@ -294,20 +337,21 @@ function BrowserSurface({
         )}
         {startPageShown(state, tab) && <NewTabPage onOpen={navigate} />}
         {tab?.crashed !== undefined && (
-          <div
-            data-testid="builtin-browser-crashed"
-            className="flex h-full items-center justify-center overflow-y-auto p-4"
-          >
-            <EmptyState
-              title={S.builtinBrowser.crashedTitle}
-              description={
-                tab.crashed === "oom"
+          <Empty data-testid="builtin-browser-crashed" className="h-full overflow-y-auto">
+            <EmptyHeader>
+              <EmptyTitle>{S.builtinBrowser.crashedTitle}</EmptyTitle>
+              <EmptyDescription>
+                {tab.crashed === "oom"
                   ? S.builtinBrowser.crashedOutOfMemory
-                  : S.builtinBrowser.crashedBody
-              }
-              action={<Button onClick={reload}>{S.builtinBrowser.reload}</Button>}
-            />
-          </div>
+                  : S.builtinBrowser.crashedBody}
+              </EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
+              <Button size="sm" onClick={reload}>
+                {S.builtinBrowser.reload}
+              </Button>
+            </EmptyContent>
+          </Empty>
         )}
       </div>
 

@@ -4,9 +4,11 @@
  * under the settings commit model, against a fake of the ticket routes.
  *
  * - A section's Save waits for an edit and writes it at once, with no second question.
- * - An emptied title holds the summary's Save.
+ * - What is typed while a section saves stays in it, open and unsaved.
+ * - An emptied title is named under it when the summary's Save is pressed, and nothing is sent.
  * - Leaving a section with unsaved edits asks first — its Cancel, and the dialog's close —
  *   "keep editing" keeps the text; an untouched section closes without a question.
+ * - Escape leaves the open section first, and the ticket only on the next press.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement as h, useEffect } from "react";
@@ -24,6 +26,7 @@ import {
 import { ProjectProvider } from "../src/state/project";
 import { ThemeProvider } from "../src/state/theme";
 import { ADMIN_ME } from "./helpers/admin-settings";
+import { topDialog } from "./helpers/agent-app";
 import { PROJECT } from "./helpers/project-settings";
 import { apiError, json, stubFetch, type FakeFetch } from "./helpers/fetch";
 
@@ -35,6 +38,7 @@ import {
   hasButton,
   mount,
   pressEscape,
+  run,
   type,
   unmountAll,
   waitFor,
@@ -172,11 +176,40 @@ describe("a ticket's sections", () => {
     });
   });
 
-  it("holds the summary's Save while the title is empty", async () => {
-    await openTicket();
+  it("stays open with what is typed while the section saves, unsaved", async () => {
+    const network = await openTicket();
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    const send = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
+      if (init?.method === "PUT") await held;
+      return send(input, init);
+    });
+    await editGoal();
+    await type(field(en.company.tickets.goal), "Ship the guide and the FAQ");
+    await click(button(en.common.save));
+    await type(field(en.company.tickets.goal), "Ship the guide, the FAQ and a video");
+    await run(answer);
+    await waitFor(() => !button(en.common.save).disabled);
+    expect(field(en.company.tickets.goal).value).toBe("Ship the guide, the FAQ and a video");
+
+    await click(button(en.common.save));
+    await waitFor(() => !hasButton(en.common.save));
+    expect(network.requests.filter((r) => r.method === "PUT").map((r) => r.body)).toEqual([
+      { goal: "Ship the guide and the FAQ" },
+      { goal: "Ship the guide, the FAQ and a video" },
+    ]);
+  });
+
+  it("names an emptied title on the summary's Save, and sends nothing", async () => {
+    const network = await openTicket();
     await click(button(en.common.edit));
     await type(field(en.company.tickets.ticketTitle), " ");
-    expect(button(en.common.save).disabled).toBe(true);
+    expect(document.body.textContent).not.toContain(en.company.tickets.titleMissing);
+    await click(button(en.common.save));
+    expect(document.body.textContent).toContain(en.company.tickets.titleMissing);
+    expect(field(en.company.tickets.ticketTitle).getAttribute("aria-invalid")).toBe("true");
+    expect(network.requests.filter((r) => r.method !== "GET")).toEqual([]);
   });
 
   it("asks before Cancel or the dialog's close drop an edited section", async () => {
@@ -188,10 +221,27 @@ describe("a ticket's sections", () => {
     await click(button(en.common.keepEditing));
     expect(field(en.company.tickets.goal).value).toBe("Ship the guide and the FAQ");
 
-    await pressEscape();
+    // The kit's dialog hears Esc where a key pressed inside it lands.
+    topDialog().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await waitFor(promptOpen);
     expect(promptOpen()).toBe(true);
     await click(button(en.common.discard));
+    // Escape left the section; the ticket is still there, as it was.
+    expect(dialogs()).toHaveLength(1);
+    expect(hasButton(en.common.save)).toBe(false);
+    expect(document.body.textContent).toContain("Ship the guide");
+    await pressEscape();
+    await waitFor(() => dialogs().length === 0);
     expect(dialogs()).toEqual([]);
+  });
+
+  it("Escape in an untouched section closes the section alone", async () => {
+    await openTicket();
+    await editGoal();
+    await pressEscape();
+    expect(promptOpen()).toBe(false);
+    expect(hasButton(en.common.save)).toBe(false);
+    expect(dialogs()).toHaveLength(1);
   });
 
   it("closes an untouched section without a question", async () => {

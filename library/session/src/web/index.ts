@@ -37,7 +37,7 @@ export {
   DRAFT_SESSION_ID,
   HistoryFileLoading,
   MachineCover,
-  STEER_MODE_KEY,
+  MessageItems,
   clearDraft,
   clearDraftChatDefaults,
   clearDraftModelRef,
@@ -47,6 +47,7 @@ export {
   layoutTopology,
   loadDraft,
   machineAway,
+  onPageLeave,
   parkActiveDraft,
   prepareNewChatDraft,
   saveDraft,
@@ -61,6 +62,7 @@ export type {
   DraftStorage,
   MachineCoverReading,
   MachineReach,
+  StreamRenderContext,
   TopologyNode,
 } from "./chat";
 
@@ -69,11 +71,15 @@ export type {
 export {
   MainSidebarFragments,
   renderMainSessionDialogs,
+  conversationMenu,
+  loadPinnedSessions,
   renderMainSessionList,
+  useConversationActs,
   useMainSidebarController,
+  usePinnedSessions,
   useSidebarApps,
 } from "./session-list";
-export type { MainSidebarState } from "./session-list";
+export type { ConversationActOptions, ConversationActs, MainSidebarState } from "./session-list";
 
 // The dock's public face: the panel registry the other modules' panels register through, the
 // state the app's own surfaces subscribe to, and the terminal the dock hosts.
@@ -87,25 +93,41 @@ export {
   detachDockPage,
   dockActiveKey,
   dockVersion,
+  emptyTerminal,
+  giveSidebarRoom,
+  instantVersion,
+  isDockVisible,
   isNarrow,
   isTabShown,
+  keepDockBack,
+  keptDockPage,
   launcherHiddenVersion,
+  noteShells,
+  offerPanel,
   openPanel,
   ownTerminals,
   panelLabel,
   readLauncherHidden,
   revealDockPage,
+  rightDockCrowdsChat,
+  rootFontPx,
   selectTerminal,
   setCloseGuard,
+  showDockPage,
   shownTerminalId,
+  sidebarPutAway,
   subscribeDock,
   subscribeLauncherHidden,
   subscribeTerminalPanelOffered,
+  tabHome,
   tabKey,
   terminalMachineOf,
   terminalPanelOffered,
   useDockCovered,
+  useDockOwner,
   useDockSessionId,
+  useHeld,
   writeLauncherHidden,
 } from "./dock";
 export type { DockPanelBodyProps, PanelId } from "./dock";
+export { QUIET_MS } from "./quiet-time";

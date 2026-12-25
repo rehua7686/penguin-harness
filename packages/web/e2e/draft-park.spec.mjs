@@ -5,7 +5,7 @@
  * and removes the row; deleting from the row's hover action discards it after a confirm.
  */
 import { test, expect } from "@playwright/test";
-import { provisionAndLogin } from "./auth.mjs";
+import { provisionAndLogin, userFor } from "./auth.mjs";
 
 const BASE = process.env.BASE_URL;
 const MOCK = process.env.MOCK_URL;
@@ -13,7 +13,7 @@ const U = "parkuser";
 const P = "password123";
 
 test("new-chat click parks typed text as a sendable draft conversation", async ({ page }) => {
-  await provisionAndLogin(page.request, U, P);
+  await provisionAndLogin(page.request, userFor(U), P);
   const projects = await (await page.request.get(`${BASE}/api/projects`)).json();
   const projectId = projects.projects[0].projectId;
   const put = await page.request.put(`${BASE}/api/projects/${projectId}/models`, {
@@ -33,7 +33,8 @@ test("new-chat click parks typed text as a sendable draft conversation", async (
   expect(put.ok(), "put models").toBeTruthy();
 
   await page.goto(`${BASE}/chat/new`);
-  const ta = page.getByPlaceholder(/输入消息/).filter({ visible: true });
+  // The box of the page that is shown; another one takes what is typed on the way to a new chat.
+  const ta = page.locator('[data-pane] [data-slot="composer"] textarea').filter({ visible: true });
   await ta.waitFor();
   await ta.fill("draft to park: build me a metronome");
   const visibleComposer = page.locator("[data-workspace-page][data-pane]:visible");
@@ -48,7 +49,7 @@ test("new-chat click parks typed text as a sendable draft conversation", async (
   // Clicking "New chat" parks the typed text: a 草稿 group appears with the row, and the
   // composer comes back empty.
   await page.getByRole("button", { name: "新建对话" }).first().click();
-  const draftGroup = page.getByRole("button", { name: /折叠|展开/ }).filter({ hasText: "草稿" });
+  const draftGroup = page.getByRole("button", { name: "草稿", exact: true });
   await expect(draftGroup).toBeVisible();
   const row = page.getByText("draft to park: build me a metronome").first();
   await expect(row).toBeVisible();
@@ -58,11 +59,16 @@ test("new-chat click parks typed text as a sendable draft conversation", async (
   // Opening the row resumes the draft (route /chat/draft-…, text restored).
   await row.click();
   await expect(page).toHaveURL(/\/chat\/draft-[0-9a-f]{8}$/);
-  await expect(page.getByPlaceholder(/输入消息/).filter({ visible: true })).toHaveValue(
-    "draft to park: build me a metronome",
-  );
+  await expect(visibleComposer).toHaveCount(1); // the page before it has faded out
+  await expect(ta).toHaveValue("draft to park: build me a metronome");
 
   await expect(attached()).toBeVisible();
+
+  // A message goes once its files are up (until then the composer says so and keeps it).
+  await expect(visibleComposer.locator('[data-slot="attachment"]')).toHaveAttribute(
+    "data-state",
+    "done",
+  );
 
   // Sending converts it into a real session and the draft row disappears.
   await page.getByRole("button", { name: "发送", exact: true }).click();
@@ -81,6 +87,6 @@ test("new-chat click parks typed text as a sendable draft conversation", async (
   await expect(row2).toBeVisible();
   await row2.hover();
   await page.getByRole("button", { name: "删除草稿" }).first().click();
-  await page.getByRole("dialog").getByRole("button", { name: "删除", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "删除", exact: true }).click();
   await expect(page.getByText("second parked draft")).toHaveCount(0);
 });

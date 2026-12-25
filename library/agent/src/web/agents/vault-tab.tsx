@@ -1,6 +1,9 @@
 /**
  * Agent settings page "Vault" tab: an Agent-level key-value vault
- * (agent_state/.vault.toml) — a table (key, masked value, delete) plus an "Add" dialog
+ * (agent_state/.vault.toml). Composed as a settings page: the enable switch as a settings row,
+ * the template Alert, then a Section of variables (header action: the AI and manual add paths;
+ * content: an ItemGroup of keys, each Item its name and masked value with a row DropdownMenu
+ * holding Delete), then the prompt FieldSet. Add opens a dialog
  * (vault-add-dialog.tsx: key + value, value uses a password field). Saving goes through PUT with
  * whole-table replace semantics: keys absent from the body are deleted, and
  * resending only the key name means keep the original value (plaintext never comes
@@ -13,31 +16,52 @@
  * {{VAULT}}-placeholder alert (with legacy-template migration) and the editable
  * vault.prompt section, mirroring the Memory tab — owner-only, like the table edits.
  */
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import type { VaultEntryInfo, VaultUpdateRequest } from "@prismshadow/penguin-library-agent/types";
 import {
-  Button,
-  ConfirmModal,
-  HelpFold,
-  NoticeStrip,
-  SettingsEmpty,
-  Waiting,
-  toastSuccess,
-} from "@prismshadow/penguin-ui";
+  Alert,
+  AlertDescription,
+  Badge,
+  Empty,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemGroup,
+  ItemMedia,
+  ItemSeparator,
+  ItemTitle,
+  Section,
+  SectionAction,
+  SectionContent,
+  SectionHeader,
+  SectionTitle,
+} from "@prismshadow/penguin-kit";
+import { KeyRoundIcon, TriangleAlertIcon } from "lucide-react";
+import type { Failure } from "@prismshadow/penguin-web/internal";
+import { toastSuccess } from "@prismshadow/penguin-ui";
 import * as api from "@prismshadow/penguin-web/internal";
 import {
   S,
+  ThingMenu,
+  ThingMenuButton,
+  deleteEntry,
   failureOf,
-  failureNode,
+  ReadFailed,
   toastFailure,
   useProject,
   useAgentLocation,
   useAgentsOn,
 } from "@prismshadow/penguin-web/internal";
 import { AiCreateModal, AiCreateButtons } from "@prismshadow/penguin-web/internal-hub";
+import { ConfirmDialog, HelpFold, Loading } from "./kit-parts";
 import { usePromptInjection } from "./prompt-injection-controls";
+
 import { VaultAddDialog } from "./vault-add-dialog";
-import type { Failure } from "@prismshadow/penguin-ui";
+import { useAgentListReload } from "./use-agent-list-reload";
 
 export function VaultTab({
   agentId,
@@ -47,12 +71,13 @@ export function VaultTab({
   /** Config writes (toggle / prompt / placeholder insert) happen here directly, so the settings page must refetch its own copy — otherwise a later Prompt-tab save from stale data would silently revert them. */
   onConfigChanged?: () => void;
 }) {
-  const { currentProject, reloadAgents } = useProject();
+  const { currentProject } = useProject();
   const projectId = currentProject?.projectId ?? null;
   const isOwner = currentProject?.role === "owner";
   /** The machine the Agent lives on (null: this server), and the Agents that server runs. */
   const machineId = useAgentLocation();
   const agents = useAgentsOn(machineId);
+  const reloadAgents = useAgentListReload(machineId);
   // Prompt-injection controls follow the tab's existing gate: owner-only edits.
   const { applyConfig, toggleCard, alertStrip, promptSection } = usePromptInjection({
     agentId,
@@ -64,7 +89,7 @@ export function VaultTab({
 
   const [entries, setEntries] = useState<VaultEntryInfo[] | null>(null);
   // Tab-level error is only the initial load failure; saves/deletes report via toast.
-  const [error, setError] = useState<ReactNode>(null);
+  const [failed, setFailed] = useState<{ cause: unknown } | null>(null);
   const [busy, setBusy] = useState(false);
   // Add dialog: its form, its errors and its overwrite question travel with it (vault-add-dialog.tsx).
   const [adding, setAdding] = useState(false);
@@ -76,7 +101,6 @@ export function VaultTab({
   const load = useCallback(async () => {
     if (!projectId || !agentId) return;
     setEntries(null);
-    setError(null);
     try {
       // The injection controls' state loads in parallel with the tab's own table.
       const [res, configView] = await Promise.all([
@@ -85,12 +109,14 @@ export function VaultTab({
       ]);
       setEntries(res.entries);
       applyConfig(configView.config);
+      setFailed(null);
     } catch (e) {
-      setError(failureNode(e, { what: "an Agent's vault could not be loaded" }));
+      setFailed({ cause: e });
     }
   }, [projectId, agentId, machineId, applyConfig]);
 
   useEffect(() => {
+    setFailed(null);
     void load();
   }, [load]);
 
@@ -103,7 +129,7 @@ export function VaultTab({
       setEntries(res.entries);
       toastSuccess(S.agent.savedTakesEffect);
       // Add / delete moves the agent card's vault-key count; refresh the list provider too.
-      if (machineId === null) void reloadAgents();
+      void reloadAgents();
       return null;
     } catch (e) {
       return failureOf(e);
@@ -136,75 +162,108 @@ export function VaultTab({
   if (!projectId) return null;
 
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col gap-6">
       {/* What the vault is and when a value takes effect is read once and then in the way; the
-          table below is what the tab is for. The panel repeats no title — the tab bar carries it —
-          so the disclosure names itself instead of hanging a "?" off nothing. */}
+          list below is what the tab is for. The tab bar carries the title, so the disclosure names
+          itself instead of hanging a "?" off nothing. */}
       <HelpFold label={S.agent.tabVault}>
         {S.vault.desc}
         {!isOwner && <span className="mt-1.5 block">{S.vault.readOnlyHint}</span>}
       </HelpFold>
 
-      {toggleCard}
-      {alertStrip}
-
-      {/* The switch, the table and the prompt arrive in one answer; until then the tab's one
-          wait stands under the description, and nothing does once the read has failed. */}
+      {/* The switch, the list and the prompt arrive in one answer; until then the tab's one wait
+          stands under the description, or the alert of a failed one. */}
       {entries === null ? (
-        error === null && <Waiting rows={4} />
-      ) : entries.length === 0 ? (
-        <SettingsEmpty>{S.vault.empty}</SettingsEmpty>
+        failed === null ? (
+          <Loading rows={4} />
+        ) : (
+          <ReadFailed
+            title={S.readFailed.vault}
+            cause={failed.cause}
+            context={{ what: "an Agent's vault could not be loaded" }}
+            onRetry={load}
+          />
+        )
       ) : (
-        <div className="overflow-x-auto overflow-y-clip rounded-md border border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900">
-          <table className="w-full min-w-[420px] text-left text-sm">
-            <thead>
-              <tr className="border-b border-gray-200 bg-gray-50/80 text-xs text-gray-500 dark:border-gray-800 dark:bg-gray-900">
-                <th className="px-3 py-2.5">{S.vault.key}</th>
-                <th className="px-3 py-2.5">{S.vault.valueMasked}</th>
-                <th className="px-3 py-2.5" />
-              </tr>
-            </thead>
-            <tbody>
-              {entries.map((entry) => (
-                <tr
-                  key={entry.key}
-                  className="border-b border-gray-100 transition-colors duration-150 last:border-b-0 hover:bg-gray-50 dark:border-gray-800/60 dark:hover:bg-gray-800/40"
-                >
-                  <td className="px-3 py-2 font-mono text-xs">{entry.key}</td>
-                  <td className="px-3 py-2 font-mono text-xs text-gray-500 dark:text-gray-400">
-                    {entry.valueMasked}
-                  </td>
-                  <td className="px-3 py-2 text-right">
-                    {isOwner && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={busy}
-                        onClick={() => setDeleting(entry.key)}
+        <>
+          {toggleCard}
+          {alertStrip}
+
+          <Section>
+            <SectionHeader>
+              <SectionTitle render={<h2 />} className="gap-2">
+                {S.vault.listTitle}
+                {entries.length > 0 && (
+                  <Badge variant="secondary" className="tabular-nums">
+                    {entries.length}
+                  </Badge>
+                )}
+              </SectionTitle>
+              {/* Add (owner): the AI path and the form side by side; submitting a key that is
+                  already configured overwrites it, after a question. */}
+              {isOwner && (
+                <SectionAction>
+                  <AiCreateButtons
+                    size="sm"
+                    disabled={busy}
+                    onAi={() => setAiAdding(true)}
+                    onManual={() => setAdding(true)}
+                  />
+                </SectionAction>
+              )}
+            </SectionHeader>
+            <SectionContent>
+              {entries.length === 0 ? (
+                <Empty className="rounded-xl border">
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <KeyRoundIcon aria-hidden />
+                    </EmptyMedia>
+                    <EmptyTitle>{S.vault.empty}</EmptyTitle>
+                  </EmptyHeader>
+                </Empty>
+              ) : (
+                <ItemGroup className="rounded-xl border bg-card" aria-label={S.vault.listTitle}>
+                  {entries.map((entry, i) => (
+                    <Fragment key={entry.key}>
+                      {i > 0 && <ItemSeparator />}
+                      <ThingMenu
+                        getItems={() =>
+                          isOwner && !busy
+                            ? [deleteEntry(() => setDeleting(entry.key), S.vault.remove)]
+                            : []
+                        }
+                        render={<Item size="sm" />}
                       >
-                        {S.vault.remove}
-                      </Button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+                        <ItemMedia variant="icon" className="text-muted-foreground">
+                          <KeyRoundIcon aria-hidden />
+                        </ItemMedia>
+                        <ItemContent className="min-w-0">
+                          <ItemTitle className="font-mono break-all">{entry.key}</ItemTitle>
+                          <ItemDescription className="font-mono text-xs">
+                            <span className="sr-only">{S.vault.valueMasked}: </span>
+                            {entry.valueMasked}
+                          </ItemDescription>
+                        </ItemContent>
+                        {isOwner && (
+                          <ItemActions>
+                            <ThingMenuButton
+                              label={S.vault.rowActions(entry.key)}
+                              disabled={busy}
+                            />
+                          </ItemActions>
+                        )}
+                      </ThingMenu>
+                    </Fragment>
+                  ))}
+                </ItemGroup>
+              )}
+            </SectionContent>
+          </Section>
 
-      {/* Add entry points (owner): two separate buttons. The manual one opens the form in a modal
-          (submitting the same key name overwrites the original value), the AI one the prompt. */}
-      {isOwner && entries !== null && (
-        <AiCreateButtons
-          size="sm"
-          disabled={busy}
-          onAi={() => setAiAdding(true)}
-          onManual={() => setAdding(true)}
-        />
+          {promptSection}
+        </>
       )}
-
-      {promptSection}
 
       <VaultAddDialog
         open={adding}
@@ -222,9 +281,10 @@ export function VaultTab({
         onClose={() => setAiAdding(false)}
         title={S.vault.aiAddTitle}
         intro={
-          <NoticeStrip tone="attention" className="rounded-md border px-2.5 py-1.5">
-            {S.vault.aiAddIntro}
-          </NoticeStrip>
+          <Alert variant="warning">
+            <TriangleAlertIcon aria-hidden />
+            <AlertDescription className="text-foreground">{S.vault.aiAddIntro}</AlertDescription>
+          </Alert>
         }
         placeholder={S.vault.aiAddPlaceholder}
         examples={S.vault.aiAddExamples}
@@ -233,22 +293,17 @@ export function VaultTab({
         machineId={machineId}
       />
 
-      {/* Delete confirmation (shared ConfirmModal, same pattern as Agent / Session deletion). */}
-      <ConfirmModal
+      {/* Delete confirmation, the same pattern as Agent / Session deletion. */}
+      <ConfirmDialog
         open={deleting !== null}
         title={S.vault.deleteTitle}
         busy={busy}
         onClose={() => setDeleting(null)}
         onConfirm={() => void confirmRemove()}
         confirmLabel={S.common.delete}
-        cancelLabel={S.common.cancel}
       >
-        <p className="text-sm text-gray-600 dark:text-gray-300">
-          {deleting !== null ? S.vault.deleteConfirm(deleting) : ""}
-        </p>
-      </ConfirmModal>
-
-      {error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
+        {deleting !== null ? S.vault.deleteConfirm(deleting) : ""}
+      </ConfirmDialog>
     </div>
   );
 }

@@ -19,7 +19,6 @@ import {
   layoutOrgTree,
   managerCandidates,
   subtreeIds,
-  workspaceTail,
   type OrgTreeLayout,
   type OrgTreeNode,
 } from "@prismshadow/penguin-library-organization/web/company/org-chart-tree";
@@ -95,6 +94,17 @@ describe("layoutOrgTree", () => {
     expect(layout.edges).toEqual([]);
     expect(layout.detached).toEqual([]);
     expect(layout.detachedTop).toBeNull();
+  });
+
+  it("larger text grows the cards and the detached label, and leaves the gaps", () => {
+    const chart = [...employees, { agentId: "x", reportsTo: "gone" }];
+    const layout = layoutOrgTree(chart, "ceo", 1.25);
+    const card = { width: W * 1.25, height: H * 1.25 };
+    expect(layout.card).toEqual(card);
+    expect(at(layout, "cto").y).toBe(PAD + card.height + GY);
+    expect(at(layout, "dev2").x - at(layout, "dev1").x).toBe(card.width + GX);
+    expect(layout.detachedLabelH).toBe(CHART_DETACHED_LABEL_H * 1.25);
+    expect(layout.height).toBe(layout.detachedTop! + card.height + PAD);
   });
 
   it("two levels: siblings sit one gap apart on the second row and the root is centred over them", () => {
@@ -269,15 +279,5 @@ describe("connectorPath", () => {
 
   it("shrinks the corners when the horizontal run is shorter than two radii", () => {
     expect(connectorPath(0, 0, 6, 100, 50)).toBe("M 0 0 V 47 Q 0 50 3 50 H 3 Q 6 50 6 53 V 100");
-  });
-});
-
-describe("workspaceTail", () => {
-  it("keeps `.` and returns the last segment of a path", () => {
-    expect(workspaceTail(".")).toBe(".");
-    expect(workspaceTail("")).toBe(".");
-    expect(workspaceTail("docs/site")).toBe("site");
-    expect(workspaceTail("/home/u/proj/")).toBe("proj");
-    expect(workspaceTail("C:\\work\\repo")).toBe("repo");
   });
 });

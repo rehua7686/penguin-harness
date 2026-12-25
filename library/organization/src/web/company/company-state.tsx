@@ -18,9 +18,7 @@
  * whatever page is open (the new-chat page, say) instead of the company landing. Company mode is
  * entered only by the user: the mode switch, or an `/org` route.
  *
- * Entering company mode is also where the shell says the mode is a beta: the first switch
- * into it in a browser raises the notice once (company-beta.tsx keeps the
- * flag), which is why `setWorkMode` is the single handler both mode switches call.
+ * `setWorkMode` is the single handler both mode switches call.
  *
  * The chosen mode and the organization last opened are user preferences (`workMode`,
  * `lastOrgKey` in ui_prefs) mirrored into localStorage (lib/work-mode.ts) so a reload stands
@@ -57,7 +55,6 @@ import type {
 } from "@prismshadow/penguin-library-organization/types";
 import { useStore } from "zustand/react";
 import { createStore } from "zustand/vanilla";
-import { toastAttention } from "@prismshadow/penguin-ui";
 import {
   api,
   isCurrentProject,
@@ -81,7 +78,6 @@ import {
   failureNode,
 } from "@prismshadow/penguin-web/internal";
 
-import { markBetaNoticeShown, shouldShowBetaNotice } from "./company-beta";
 import { channelBadgeCounts } from "./channel-list";
 
 import { withDeskMessagingChannel } from "./org-sessions";
@@ -177,7 +173,7 @@ interface CompanyStoreState {
   orgsPartial: boolean;
   /**
    * The open organization's channels, as `GET /channels` last answered them — the sidebar's
-   * list, the rail's rows and the channel view all read this one copy. Null before the first
+   * list and the channel view all read this one copy. Null before the first
    * listing of the organization now open.
    */
   channels: OrgChannelItem[] | null;
@@ -315,14 +311,6 @@ export function createCompanyStore(options: { serverEnabled?: boolean } = {}) {
       if (mode === "company" && !companyModeAvailable(get())) return;
       storeWorkMode(mode);
       set({ workMode: mode });
-      // The mode is a beta, and this is the one place a person enters it: both switches and
-      // the `/org` landing come through here, and hydrating the stored preference does not
-      // (it sets the field directly), so the notice follows a deliberate move and never a
-      // reload. Once per browser — the flag is the only state it keeps.
-      if (mode === "company" && shouldShowBetaNotice()) {
-        markBetaNoticeShown();
-        toastAttention(S.company.betaNotice);
-      }
       // Leaving company mode is what drops the open organization — not leaving its routes.
       // A desk or ticket conversation renders at `/chat/:sessionId` with the company sidebar
       // around it, and that sidebar lists this organization's channels and desks.
@@ -453,16 +441,28 @@ export function createCompanyStore(options: { serverEnabled?: boolean } = {}) {
 
     reloadOrganizations: async (projectIds) => {
       set({ orgsLoading: true });
+      const lists: Array<OrganizationSummary[] | null> = projectIds.map(() => null);
       try {
-        const lists = await Promise.all(
-          projectIds.map((projectId) =>
+        await Promise.all(
+          projectIds.map((projectId, i) =>
             api
               .listOrganizations(projectId)
-              .then((res) => res.organizations)
+              .then((res) => {
+                lists[i] = res.organizations;
+                // The first time, each Project's own as soon as they are there: the open one has a
+                // name before the slowest Project answers. Later the list changes as a whole.
+                if (!get().orgsLoaded)
+                  set((state) => ({
+                    organizations: [
+                      ...state.organizations.filter((o) => o.projectId !== projectId),
+                      ...res.organizations,
+                    ],
+                  }));
+              })
               // One Project's failure (lost access, a transient error) must not hide the
               // rest — but it is recorded, since the shortened list is not evidence that
               // anything was deleted (forgetMissingOrganizations).
-              .catch(() => null),
+              .catch(() => undefined),
           ),
         );
         set({

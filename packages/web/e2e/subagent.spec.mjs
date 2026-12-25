@@ -25,6 +25,7 @@
 import { test, expect } from "@playwright/test";
 import { provisionAndLogin } from "./auth.mjs";
 import { setAccountPrefs } from "./account-prefs.mjs";
+import { answer } from "./approvals.mjs";
 
 const BASE = process.env.BASE_URL;
 const MOCK = process.env.MOCK_URL;
@@ -92,7 +93,7 @@ async function revealChip(page) {
 
 /** The agents dock tab, shown (its dock visible, the tab active). */
 const agentsTabActive = (page) =>
-  page.getByRole("tab", { name: "智能体面板", exact: true, selected: true });
+  page.getByRole("tab", { name: "Agent 面板", exact: true, selected: true });
 
 /**
  * Click the chip and wait for the agents tab to come up shown. The reveal + click runs as
@@ -105,7 +106,7 @@ async function openPanelViaChip(page) {
     if (!(await chip.isVisible())) await openParentGroup(page);
     await chip.click({ timeout: 2000 });
   }).toPass({ timeout: 15_000 });
-  await expect(page.getByRole("tab", { name: "智能体面板", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("tab", { name: "Agent 面板", exact: true })).toHaveCount(1);
   await expect(agentsTabActive(page)).toBeVisible();
 }
 
@@ -147,7 +148,7 @@ test("subagent renders as a chip; the panel shows the call graph and child conve
   // Clicking the root switches the lower half to the main-session note; clicking the child
   // brings its conversation back.
   await graph.getByRole("button").first().click();
-  await expect(page.getByText("主会话请在对话区查看")).toBeVisible();
+  await expect(page.getByText("主对话请在对话区查看")).toBeVisible();
   await graph.getByRole("button").nth(1).click();
   await expect(page.getByTestId("dock").getByText("Subagent report: 3 TODOs")).toBeVisible();
 
@@ -184,11 +185,11 @@ test("subagent renders as a chip; the panel shows the call graph and child conve
     rightDock.getByRole("tab", { name: "文件浏览", exact: true, selected: true }),
   ).toBeVisible();
   await expect(
-    rightDock.getByRole("tab", { name: "智能体面板", exact: true, selected: false }),
+    rightDock.getByRole("tab", { name: "Agent 面板", exact: true, selected: false }),
   ).toBeVisible();
-  await rightDock.getByRole("tab", { name: "智能体面板", exact: true }).click(); // and back: agents up front, workspace stays tabbed
+  await rightDock.getByRole("tab", { name: "Agent 面板", exact: true }).click(); // and back: agents up front, workspace stays tabbed
   await expect(
-    rightDock.getByRole("tab", { name: "智能体面板", exact: true, selected: true }),
+    rightDock.getByRole("tab", { name: "Agent 面板", exact: true, selected: true }),
   ).toBeVisible();
   await expect(
     rightDock.getByRole("tab", { name: "文件浏览", exact: true, selected: false }),
@@ -197,7 +198,7 @@ test("subagent renders as a chip; the panel shows the call graph and child conve
   await expect(page.getByText("根目录")).toBeHidden();
   // Put the workspace tab away for the blocks below via its always-visible ×; the dock
   // stays on the agents tab.
-  await rightDock.getByRole("button", { name: /关闭面板.*文件浏览/ }).click();
+  await rightDock.locator('[data-slot="dock-tab-close"][aria-label="关闭面板: 文件浏览"]').click();
   await expect(rightDock.getByRole("tab", { name: "文件浏览", exact: true })).toHaveCount(0);
   await expect(agentsTabActive(page)).toBeVisible();
 
@@ -227,7 +228,9 @@ test("subagent renders as a chip; the panel shows the call graph and child conve
   // Close the tab (its × — the last tab, so the dock stays on its start page and the pinned
   // scope goes with the tab), then reopen from the start page -> back to the DEFAULT
   // latest-Task scope.
-  await rightDock.getByRole("button", { name: /关闭面板.*智能体面板/ }).click();
+  await rightDock
+    .locator('[data-slot="dock-tab-close"][aria-label="关闭面板: Agent 面板"]')
+    .click();
   await expect(rightDock.getByTestId("dock-picker")).toBeVisible();
   await rightDock.getByTestId("dock-pick-agents").click();
   await expect(agentsTabActive(page)).toBeVisible();
@@ -258,12 +261,12 @@ test("subagent renders as a chip; the panel shows the call graph and child conve
   expect(childMeta.payload.source).toBe("subagent");
 
   // --- Sidebar: the child session (source=subagent) is in no list — the Agent panel is its
-  // one door. After a reload the sidebar holds the parent and no folder at all, and the chip
-  // still opens the child in the panel. ---
+  // one door. After a reload the sidebar holds the parent and no folder at all (已归档对话 is the
+  // button at its foot), and the chip still opens the child in the panel. ---
   await page.reload();
   const sidebar = page.getByRole("complementary");
   await expect(sidebar.getByText("Subagent TODO summary")).toHaveCount(0);
-  await expect(sidebar.getByRole("button", { name: /^后台会话|^已归档/ })).toHaveCount(0);
+  await expect(sidebar.getByRole("button", { name: /^后台会话|^已归档(?!对话)/ })).toHaveCount(0);
   await openPanelViaChip(page);
   await expect(page.getByTestId("dock").getByText("Subagent report: 3 TODOs")).toBeVisible();
 });
@@ -280,10 +283,10 @@ test("the chip, shortcuts and right dock reuse the Agent panel in its own conver
   );
   expect(other.ok()).toBe(true);
   const otherId = (await other.json()).session.sessionId;
-  const tab = page.getByRole("tab", { name: "智能体面板", exact: true });
+  const tab = page.getByRole("tab", { name: "Agent 面板", exact: true });
   async function fromMenus() {
     const toggle = page.getByTestId("dock-toggle-right");
-    if ((await toggle.getAttribute("aria-expanded")) === "true") await toggle.click();
+    if ((await toggle.getAttribute("aria-pressed")) === "true") await toggle.click();
     await page.getByRole("button", { name: "快捷方式", exact: true }).click();
     await page.getByTestId("dock-launcher-open-agents").click();
     await expect(tab).toHaveCount(1);
@@ -322,7 +325,9 @@ test("auto-open lifecycle: spawn opens the tab, a plain task keeps it, manual cl
   await page.goto(`${BASE}/chat/${sessionId}`);
   const ta = page.locator('[data-slot="composer"]:not([data-testid="dock"] *) textarea').first();
   await ta.waitFor();
-  const closeAgentsTab = () => page.getByRole("button", { name: /关闭面板.*智能体面板/ }).click();
+  // The tab's × is the pointer's; the keyboard closes the tab with Delete.
+  const closeAgentsTab = () =>
+    page.locator('[data-slot="dock-tab-close"][aria-label="关闭面板: Agent 面板"]').click();
 
   // Task 1 spawns: the tab comes up ITSELF once the spawn goes live (no clicks).
   await ta.fill("run a subagent");
@@ -379,31 +384,33 @@ test("an approval inside the subagent stays discoverable via the chip badge and 
     .click();
 
   // Approve the parent's run_subagent in the main stream.
-  await page.getByRole("button", { name: "允许" }).click();
+  await answer(page.getByRole("button", { name: "允许" }));
 
   // The child's exec_command approval surfaces on the chip (待审批 joins its accessible name)
-  // and as an amber dot on the right-dock toggle — discoverable with the panel closed.
+  // and as a mark on the right-dock toggle, which its name says — discoverable with the panel closed.
   const parent = parentGroup(page);
   await expect(parent).toHaveAttribute("data-step-view", "compact");
   const pendingChip = parent.getByRole("button", { name: /子会话.*待审批/ });
   await expect(pendingChip).toBeVisible();
   const rightToggle = page.getByTestId("dock-toggle-right");
-  await expect(rightToggle.locator("span.bg-tone-attention-emphasis")).toBeVisible();
+  await expect(rightToggle).toHaveAccessibleName(/子 Agent 有待审批/);
+  await expect(rightToggle.locator("[data-corner-status=pending]")).toBeVisible();
 
   // Open the panel from the chip and approve the child's tool call from inside it.
   await pendingChip.click();
   await expect(
-    page.getByRole("tab", { name: "智能体面板", exact: true, selected: true }),
+    page.getByRole("tab", { name: "Agent 面板", exact: true, selected: true }),
   ).toBeVisible();
   await expect(page.getByText("执行命令").first()).toBeVisible();
-  await page.getByRole("button", { name: "允许" }).click();
+  await answer(page.getByRole("button", { name: "允许" }));
 
   // The child completes inside the panel, and the parent's turn then runs to completion.
   await expect(page.getByTestId("dock").getByText("Subagent report: 3 TODOs")).toBeVisible();
   await expect(page.getByText("Command finished; the result looks as expected.")).toBeVisible();
   // The pending badge is gone once the approval is decided (asserted on the always-visible
   // toolbar toggle — the chip itself collapses with its group when the turn ends).
-  await expect(rightToggle.locator("span.bg-tone-attention-emphasis")).toHaveCount(0);
+  await expect(rightToggle).not.toHaveAccessibleName(/子 Agent 有待审批/);
+  await expect(rightToggle.locator("[data-corner-status=pending]")).toHaveCount(0);
   await expect(parent.locator("[data-group-header]")).toHaveAttribute("aria-expanded", "false");
 });
 
@@ -446,7 +453,7 @@ test("draft flow: the panel auto-opens on the first live spawn and the child con
   // sleeps ~1s, so the Task reliably outlives the draft navigation and the client attaches
   // while the spawn is still running).
   await expect(
-    page.getByRole("tab", { name: "智能体面板", exact: true, selected: true }),
+    page.getByRole("tab", { name: "Agent 面板", exact: true, selected: true }),
   ).toBeVisible();
   // The child conversation INCLUDES its user side while LIVE: run_subagent forwards the child's
   // input message itself (origin-tagged), not just the model's output.
@@ -472,7 +479,8 @@ test("previous and next turns retain the original child through another send and
   const parent = page.locator(`[data-workspace-page="chat:${sessionId}"]`);
   const graph = page.getByRole("group", { name: "调用关系" });
   const dock = page.locator('[data-testid="dock"][data-position="right"]');
-  const identity = dock.locator("span[data-tooltip]").filter({ hasText: /[a-z0-9]{8}$/ });
+  const identity = dock.getByRole("button", { name: /^复制会话 ID · session-/ });
+  const childId = async () => (await identity.getAttribute("aria-label")).split(" · ")[1];
   async function send(value, count) {
     await parent.locator('[data-slot="composer"] textarea').first().fill(value);
     await parent.getByRole("button", { name: "发送", exact: true }).first().click();
@@ -482,13 +490,16 @@ test("previous and next turns retain the original child through another send and
   }
   await send("run a subagent", 1);
   await expect(graph.getByRole("button")).toHaveCount(2);
-  const firstId = await identity.getAttribute("data-tooltip");
+  const firstId = await childId();
   expect(firstId).toMatch(/^session-/);
   await send("run another subagent", 2);
   const previous = dock.getByRole("button", { name: "上一轮", exact: true });
   const next = dock.getByRole("button", { name: "下一轮", exact: true });
   await expect(previous).toBeEnabled();
-  const readout = dock.locator('[aria-live="polite"]').filter({ hasText: /^第 \d+ 轮$/ });
+  // A narrow panel shows the pager in a bar of its own; either way one of them is on screen.
+  const readout = dock
+    .locator('[aria-live="polite"]')
+    .filter({ hasText: /^第 \d+ 轮$/, visible: true });
   await expect(readout).toHaveText("第 2 轮");
   await expect(next).toBeDisabled();
   const title = await dock.getByText("调用关系", { exact: true }).boundingBox();
@@ -497,23 +508,23 @@ test("previous and next turns retain the original child through another send and
   expect(
     Math.abs(pageNumber.y + pageNumber.height / 2 - (title.y + title.height / 2)),
   ).toBeLessThan(3);
-  const secondId = await identity.getAttribute("data-tooltip");
+  const secondId = await childId();
   expect(secondId).not.toBe(firstId);
   await previous.focus();
   await page.keyboard.press("Enter");
   await expect(readout).toHaveText("第 1 轮");
   await expect(previous).toBeDisabled();
-  await expect(identity).toHaveAttribute("data-tooltip", firstId);
+  await expect(identity).toHaveAccessibleName(`复制会话 ID · ${firstId}`);
   await graph.getByRole("button").last().focus();
   await send("run another subagent", 3);
-  await expect(identity).toHaveAttribute("data-tooltip", firstId);
+  await expect(identity).toHaveAccessibleName(`复制会话 ID · ${firstId}`);
   await expect(dock.getByText("Subagent report: 3 TODOs")).toBeVisible();
   await next.click();
-  await expect(identity).toHaveAttribute("data-tooltip", secondId);
+  await expect(identity).toHaveAccessibleName(`复制会话 ID · ${secondId}`);
   await next.click();
   await expect(next).toBeDisabled();
-  await expect(identity).not.toHaveAttribute("data-tooltip", firstId);
-  await expect(identity).not.toHaveAttribute("data-tooltip", secondId);
+  await expect(identity).not.toHaveAccessibleName(`复制会话 ID · ${firstId}`);
+  await expect(identity).not.toHaveAccessibleName(`复制会话 ID · ${secondId}`);
 
   // Push all three delegations outside the parent's initial twenty-turn transcript.
   for (let i = 0; i < 21; i += 1) {
@@ -539,15 +550,15 @@ test("previous and next turns retain the original child through another send and
     .first()
     .waitFor();
   const toggle = cold.getByTestId("dock-toggle-right");
-  await expect(toggle).toHaveAttribute("aria-expanded", /true|false/);
-  if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", /true|false/);
+  if ((await toggle.getAttribute("aria-pressed")) === "false") await toggle.click();
   const pick = cold.getByTestId("dock-pick-agents");
   if (await pick.isVisible()) await pick.click();
   await expect(agentsTabActive(cold)).toBeVisible();
   await previousCold.click();
   await previousCold.click();
   await expect(
-    cold.locator('[data-testid="dock"]').locator(`span[data-tooltip="${firstId}"]`),
+    cold.getByTestId("dock").getByRole("button", { name: `复制会话 ID · ${firstId}` }),
   ).toBeVisible();
   await expect(cold.getByTestId("dock").getByText("Subagent report: 3 TODOs")).toBeVisible();
   await expect(cold.getByTestId("dock").getByText(CHILD_PROMPT)).toBeVisible();
@@ -555,7 +566,8 @@ test("previous and next turns retain the original child through another send and
   await expect(cold).toHaveURL(new RegExp(`/chat/${firstId}$`));
 
   await setAccountPrefs(cold.request, { lang: "en" });
-  await cold.setViewportSize({ width: 1280, height: 750 });
+  // High enough for the call graph in a panel as narrow as the drag below makes it.
+  await cold.setViewportSize({ width: 1280, height: 920 });
   await cold.goto(`${BASE}/chat/${sessionId}`);
   const narrow = cold
     .getByTestId("dock")
@@ -564,18 +576,18 @@ test("previous and next turns retain the original child through another send and
   const composer = cold.locator(`[data-workspace-page="chat:${sessionId}"] textarea`).first();
   await expect(composer).toBeVisible();
   const englishToggle = cold.getByTestId("dock-toggle-right");
-  await expect(englishToggle).toHaveAttribute("aria-expanded", /true|false/);
-  if ((await englishToggle.getAttribute("aria-expanded")) === "false") await englishToggle.click();
+  await expect(englishToggle).toHaveAttribute("aria-pressed", /true|false/);
+  if ((await englishToggle.getAttribute("aria-pressed")) === "false") await englishToggle.click();
   // A Session tool opened from the start page lives in its window, so the reload can come back
   // on the start page instead: its Agents tile opens the panel again.
   const englishPick = cold.getByTestId("dock-pick-agents");
   await expect(previousEn.or(englishPick)).toBeVisible();
   if (await englishPick.isVisible()) await englishPick.click();
   await expect(previousEn).toBeVisible();
-  await expect(narrow.getByText("Page 3", { exact: true })).toBeVisible();
+  await expect(narrow.getByText("Page 3", { exact: true }).filter({ visible: true })).toBeVisible();
   await expect(previousEn).toBeEnabled();
   await previousEn.click();
-  const englishPage = narrow.getByText("Page 2", { exact: true });
+  const englishPage = narrow.getByText("Page 2", { exact: true }).filter({ visible: true });
   await expect(englishPage).toBeVisible();
   const handle = cold.locator('[data-testid="dock-resizer"][aria-orientation="vertical"]:visible');
   const grip = await handle.boundingBox();
@@ -593,6 +605,10 @@ test("previous and next turns retain the original child through another send and
   expect(
     Math.abs(readoutBox.y + readoutBox.height / 2 - (headingBox.y + headingBox.height / 2)),
   ).toBeLessThan(3);
+  // In a lower window the graph gives way to a line of its own, which has the pager too.
+  await cold.setViewportSize({ width: 1280, height: 640 });
+  await expect(narrow.getByText("Call graph", { exact: true })).toBeHidden();
+  await expect(englishPage).toBeVisible();
 });
 
 test("a fork can read the copied messages without acquiring its source's child in the Agents panel", async ({
@@ -632,7 +648,7 @@ test("a fork can read the copied messages without acquiring its source's child i
   await openPanelViaChip(page);
   const dock = page.getByTestId("dock");
   await expect(dock.getByTestId("subagent-open-session")).toHaveCount(0);
-  await expect(dock.getByText("这个会话还没有子智能体")).toBeVisible();
+  await expect(dock.getByText("这个对话还没有子 Agent")).toBeVisible();
 });
 
 test("the Agent panel copies the complete ID of the original child Session", async ({ page }) => {
@@ -651,7 +667,7 @@ test("the Agent panel copies the complete ID of the original child Session", asy
   expect(childId).not.toBe(sessionId);
   await page
     .getByTestId("dock")
-    .getByRole("button", { name: "复制 Session ID", exact: true })
+    .getByRole("button", { name: `复制会话 ID · ${childId}`, exact: true })
     .click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(childId);
 });

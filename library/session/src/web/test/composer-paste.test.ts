@@ -16,6 +16,7 @@ import { MemoryRouter } from "react-router";
 import { Toaster } from "@prismshadow/penguin-ui";
 import { AuthProvider, LocaleProvider, S } from "@prismshadow/penguin-web/internal";
 import { ChatInput } from "@prismshadow/penguin-library-session/web/chat/chat-input";
+import { resetAllSessionUiSnapshots } from "@prismshadow/penguin-library-session/web/chat/session-ui-state";
 import { ADMIN_ME } from "@prismshadow/penguin-web/test-helpers/admin-settings";
 import { mount, settle, unmountAll, waitFor } from "@prismshadow/penguin-web/test-helpers/dom";
 import {
@@ -54,6 +55,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await unmountAll();
+  resetAllSessionUiSnapshots();
 });
 
 async function composer(extra: Partial<ComponentProps<typeof ChatInput>> = {}) {
@@ -139,6 +141,6 @@ describe("pasting into the message box", () => {
     await composer({ variant: "subagent" });
     expect(await paste([{ file: CSV }], { "text/plain": "sales.csv" })).toBe(false);
     expect(uploads).toHaveLength(0);
-    expect(page()).toContain(S.chat.pasteTextOnly);
+    expect(page()).toContain(S.chat.textOnlyBox);
   });
 });

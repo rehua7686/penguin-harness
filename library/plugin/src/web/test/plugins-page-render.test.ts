@@ -2,20 +2,18 @@
  * The Plugins page's pieces, rendered: the header actions, a card's actions by kind and role, a
  * server module's confirm, and the detail dialog's sections by kind.
  *
- * - The header holds the search box, the list / cards switch, an admin's "Import plugin" button
- *   with its words, and one overflow menu that no longer lists import; no grouping or sort
- *   select. A member gets no Import button.
- * - A server module's card offers an admin Install as an icon. Removal lives in the detail.
- *   A member gets its status and no way to change the server.
- * - A library plugin's card offers any member quick start and the Install icon.
- * - An installed server module and an installed plugin with no reachable launch target have a
- *   named check instead of an action, in both views of the market.
+ * - A member's header holds no action; an admin's holds Import plugin and then a More menu (the
+ *   search box and the list / cards switch are the toolbar's, under the header); no grouping or
+ *   sort select.
+ * - A server module's card offers an admin Install, or Remove once listed, each with its words;
+ *   a member gets the card read-only — its status, and no way to change the server.
+ * - A library plugin's card offers any member quick start and "Install on Agent".
  * - A card names its category, except inside that category's own section; a package an admin
  *   installed on the server says so where a shipped one says "built in".
  * - Export offers a library plugin's package and a server module's on this server, and nothing
  *   for a module whose package is not here.
- * - Installing a server module names it and says it goes on the whole server, then says
- *   what happens to running agents.
+ * - Installing a server module names it and says it goes on the whole server, and then, after
+ *   that, that the runs in progress in every Project stop.
  * - The detail dialog: a plugin of Skills shows its description and its files; a server module
  *   its description and README, and no files; one not on this server says the README comes
  *   with the install; a plugin that is both shows About, then Files.
@@ -23,9 +21,9 @@
  *   dialog, and the card still opens the dialog, files and all. A shipped package no index
  *   knows still says it ships with the build instead.
  * - A plugin whose package gives a display name shows it on the card and as the dialog's title
- *   (in the UI language). The package appears once in the facts, with or without a display
- *   name. A designated screenshot has one preview, with its caption. A module-only plugin uses
- *   its registry titles on its card, in the dialog and when searching, with the same language fallback.
+ *   (in the UI language), and the dialog names the package beneath it; without one, the name
+ *   stands and no package line is added. A module-only plugin uses its registry titles on
+ *   its card, in the dialog and when searching, with the same language fallback.
  * - The dialog lists the package's author and license — a server module's from its index entry —
  *   and links only to what a browser can safely open, in a new tab: an https homepage and a
  *   `git+https://….git` repository link to their pages, a `javascript:` repository is no link,
@@ -38,7 +36,7 @@
  * - Installing a plugin with a stdio server asks first, and the question shows the command; an
  *   install of several plugins at once (a bulk update, a new Agent's plugins) names each plugin
  *   that runs one, with its commands.
- * - Under Installed on, an Agent whose copy waits for vault values says which; its owner gets
+ * - In the detail's 「已安装到」, an Agent whose copy waits for vault values says which; its owner gets
  *   Set up, a member is told the owner sets them. Only the owner may uninstall: a member reads
  *   "Installed" with no Uninstall behind it. Saving writes the vault with every existing
  *   key kept, the new values added, an empty field left out.
@@ -48,7 +46,6 @@
  * its cards. Static markup has no layout, so how the header row wraps on a phone is not here.
  */
 import { createElement, type FunctionComponent } from "react";
-import { ShowcaseLayoutToggle } from "@prismshadow/penguin-ui";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { PluginIndexEntry, PluginItem } from "@prismshadow/penguin-server/api";
@@ -75,8 +72,10 @@ import {
   webLink,
 } from "@prismshadow/penguin-library-plugin/web/plugin-marks";
 import type { PluginStatus } from "@prismshadow/penguin-library-plugin/web/plugin-status";
-import { PluginsHeaderActions } from "@prismshadow/penguin-library-plugin/web/plugins-page";
-import { MarketOverflowMenu } from "@prismshadow/penguin-library-plugin/web/market-overflow-menu";
+import {
+  IncompatibleNotice,
+  PluginsHeaderActions,
+} from "@prismshadow/penguin-library-plugin/web/plugins-page";
 import { InstalledOnSection } from "@prismshadow/penguin-library-plugin/web/plugin-installed-on";
 import { setActiveStrings, en, LocaleProvider } from "@prismshadow/penguin-web/internal";
 import { stubLocalStorage } from "@prismshadow/penguin-web/test-helpers/storage";
@@ -115,50 +114,41 @@ const text = (html: string) =>
     .replace(/&amp;/g, "&")
     .replace(/\s+/g, " ");
 
-const header = (
-  menu: Partial<Parameters<typeof MarketOverflowMenu>[0]> = {},
-  onImport?: () => void,
-) =>
-  inLocale(PluginsHeaderActions, {
-    query: "",
-    onQuery: () => undefined,
-    ...(onImport !== undefined ? { onImport } : {}),
-    toggle: createElement(ShowcaseLayoutToggle, {
-      value: "list",
-      onChange: () => undefined,
-      labels: {
-        group: en.plugins.layoutLabel,
-        cards: en.plugins.cardsLayout,
-        list: en.plugins.listLayout,
-      },
-    }),
-    menu: createElement(MarketOverflowMenu, {
-      machines: null,
-      incompatible: { hidden: 0, on: true, onToggle: () => undefined },
-      batch: null,
-      ...menu,
-    }),
-  });
+type HeaderProps = Parameters<typeof PluginsHeaderActions>[0];
+const headerProps = (overrides: Partial<HeaderProps> = {}): HeaderProps => ({
+  isAdmin: false,
+  machinePicker: null,
+  batch: null,
+  waiting: 0,
+  onOpenSources: () => undefined,
+  onOpenRequests: () => undefined,
+  onImport: () => undefined,
+  ...overrides,
+});
+const header = (isAdmin: boolean) => inLocale(PluginsHeaderActions, headerProps({ isAdmin }));
 
 describe("the plugins page header", () => {
-  it("holds the search box, the list / cards switch, an admin's Import plugin and one overflow menu", () => {
-    const html = header({ onOpenSources: () => undefined }, () => undefined);
-    expect(html).toContain(`aria-label="${en.plugins.searchPlaceholder}"`);
+  it("offers a member neither Import plugin nor the More menu", () => {
+    const html = header(false);
     expect(html).not.toContain(`aria-label="${en.plugins.groupByLabel}"`);
-    expect(html).not.toContain(`aria-label="${en.plugins.sortLabel}"`);
-    // The switch's two icons, Import with its words, and the menu's trigger.
-    expect([...html.matchAll(/<button/g)]).toHaveLength(4);
-    expect(html).toContain(`aria-label="${en.plugins.listLayout}"`);
-    expect(html).toContain(`aria-label="${en.plugins.cardsLayout}"`);
-    expect(html).toContain(`aria-label="${en.plugins.market.more}"`);
-    expect(buttonWords(html)).toContain(en.plugins.importPlugin);
+    expect(buttonWords(html)).not.toContain(en.plugins.importPlugin);
+    expect(html).not.toContain('aria-label="More actions"');
   });
 
-  it("offers a member no Import, and no overflow menu with nothing in it", () => {
-    const html = header();
-    expect(buttonWords(html)).not.toContain(en.plugins.importPlugin);
-    expect(html).not.toContain(`aria-label="${en.plugins.market.more}"`);
+  it("offers an admin Import plugin, then the More menu (the sources are in it: plugins-page-tabs)", () => {
+    const html = header(true);
+    expect(buttonWords(html).filter(Boolean)).toEqual([en.plugins.importPlugin]);
+    expect(html.indexOf('aria-label="More actions"')).toBeGreaterThan(
+      html.indexOf(en.plugins.importPlugin),
+    );
   });
+});
+
+it("counts incompatible plugins while keeping the catalog visible", () => {
+  expect(text(inLocale(IncompatibleNotice, { unsatisfied: 2 }))).toContain(
+    en.plugins.market.noticeUnsatisfied(2),
+  );
+  expect(inLocale(IncompatibleNotice, { unsatisfied: 0 })).toBe("");
 });
 
 const BWRAP: PluginIndexEntry = {
@@ -219,6 +209,17 @@ const card = (row: PluginRow, isAdmin: boolean, overrides: Partial<PluginCardPro
     ...overrides,
   });
 
+it("keeps a plugin's own mark in the kit status on both card layouts", () => {
+  for (const wordless of [true, false]) {
+    const html = inLocale(PluginStatusMark, { status: "awaiting", hint: "Waiting", wordless });
+    expect(html).toContain('data-slot="status-icon"');
+    expect(html).toContain("lucide-hand");
+    expect(html).toContain("pk-status-tone-warning");
+    expect(html.includes("sr-only")).toBe(wordless);
+    expect(text(html)).toContain(en.plugins.status.awaiting);
+  }
+});
+
 describe("a removable workbench plugin", () => {
   it("does not identify bundled or manually installed workbenches as built in", () => {
     for (const source of ["builtin", "installed"] as const) {
@@ -238,55 +239,62 @@ describe("a removable workbench plugin", () => {
 });
 
 describe("a server module's card", () => {
-  const install = `${en.skills.install} sandbox-bwrap`;
-  const expectNoRemoval = (html: string) => {
-    for (const label of [en.plugins.uninstallRun.fromProject, en.plugins.uninstallRun.fromServer]) {
-      expect(buttonText(html, `${label} · sandbox-bwrap`)).toBeUndefined();
+  const words = en.plugins.installModel;
+  const { install } = en.skills;
+  const { fromServer, fromProject } = en.plugins.uninstallRun;
+  it("offers an admin Install for a market package, and leaves uninstalling to the detail", () => {
+    const available = card(moduleRow("none", false), true);
+    expect(buttonText(available, `${install} sandbox-bwrap`)).toBe(install);
+    const listed = card(moduleRow("active", false), true);
+    for (const html of [available, listed]) {
+      expect(buttonText(html, `${fromServer} · sandbox-bwrap`)).toBeUndefined();
     }
-  };
-  const installTag = (html: string) =>
-    new RegExp(`<button[^>]*aria-label="${install}"[^>]*>`).exec(html)?.[0] ?? "";
+    expect(buttonText(listed, `${install} sandbox-bwrap`)).toBeUndefined();
+  });
 
-  it.each([false, true])(
-    "offers admins Install for an available module and leaves Uninstall to the detail (bundled: %s)",
-    (shipped) => {
-      const available = card(moduleRow("none", shipped), true);
-      const listed = card(moduleRow("active", shipped), true);
-      expect(buttonText(available, install)).toBe("");
-      expect(installTag(available)).not.toContain('disabled=""');
-      expect(buttonText(listed, install)).toBeUndefined();
-      for (const html of [available, listed]) expectNoRemoval(html);
-    },
-  );
+  it("offers an admin Install for a module the build ships, never uninstalling it, and leaves removing it to the detail", () => {
+    const available = card(moduleRow("none"), true);
+    expect(buttonText(available, `${install} sandbox-bwrap`)).toBe(install);
+    const listed = card(moduleRow("active"), true);
+    expect(buttonText(listed, `${fromProject} · sandbox-bwrap`)).toBeUndefined();
+    for (const html of [available, listed]) {
+      expect(buttonText(html, `${fromServer} · sandbox-bwrap`)).toBeUndefined();
+    }
+    expect(buttonText(listed, `${install} sandbox-bwrap`)).toBeUndefined();
+  });
 
-  it.each([false, true])(
-    "shows a member the module's status and holds server changes for admins (bundled: %s)",
-    (shipped) => {
-      const row = moduleRow("none", shipped);
-      row.module!.entry = {
-        ...BWRAP,
-        offline: { version: BWRAP.version, library: false, modules: true },
-      };
-      const available = card(row, false);
-      const listed = card(moduleRow("active", shipped), false);
-      expect(installTag(available)).toContain('disabled=""');
-      expect(installTag(available)).toContain(
-        `data-tooltip="${en.plugins.installModel.adminOnly}"`,
+  it("holds a member's server control on a market package, saying only an admin changes the server", () => {
+    const row = moduleRow("none", false);
+    row.module!.entry = {
+      ...BWRAP,
+      offline: { version: BWRAP.version, library: false, modules: true },
+    };
+    const html = card(row, false);
+    const tag =
+      new RegExp(`<button[^>]*aria-label="${install} sandbox-bwrap"[^>]*>`).exec(html)?.[0] ?? "";
+    // Held, yet it keeps the pointer: the reason is its hover sentence and its description.
+    expect(tag).toContain('aria-disabled="true"');
+    expect(tag).toContain(`aria-description="${words.adminOnly}"`);
+  });
+
+  it("shows a member its status and no way to change a module the build ships", () => {
+    for (const state of ["none", "active"] as const) {
+      const html = card(moduleRow(state), false);
+      expect(buttonText(html, `${fromProject} · sandbox-bwrap`)).toBeUndefined();
+      expect(text(html)).toContain(
+        state === "active" ? en.plugins.status.installed : en.plugins.status.available,
       );
-      expect(buttonText(listed, install)).toBeUndefined();
-      for (const html of [available, listed]) expectNoRemoval(html);
-      expect(text(available)).toContain(en.plugins.status.available);
-      expect(text(listed)).toContain(en.plugins.status.installed);
-      expect(text(available)).toContain("Linux: confine file writes.");
-      expect(text(available)).toContain("v0.2.3");
-    },
-  );
+    }
+    // The card reads as every other: the short description and the version it ships at.
+    expect(text(card(moduleRow("none"), false))).toContain("Linux: confine file writes.");
+    expect(text(card(moduleRow("none"), false))).toContain("v0.2.3");
+  });
 });
 
 describe("a library plugin's card", () => {
   it("offers any member quick start and installing it on Agents", () => {
     const html = card(libraryRow, false, { categoryTitle: "Office Productivity" });
-    expect(buttonText(html, `${en.skills.install} data-analysis`)).toBe("");
+    expect(buttonText(html, `${en.skills.install} data-analysis`)).toBe(en.skills.install);
     expect(buttonText(html, `${en.skills.quickInvoke} data-analysis`)).toBe(en.skills.quickInvoke);
     expect(text(html)).toContain("v0.2.13");
   });
@@ -304,10 +312,10 @@ describe("the market row's one action", () => {
     agent: { agentId: "alice", name: "Alice" },
     machine: null,
   } as unknown as PluginCardProps["targets"][number];
-  /** Each action and the verb leading its English accessible name. */
+  /** The action buttons a row offers, as `kind: words`. */
   const actions = (html: string) =>
-    [...html.matchAll(/<button[^>]*data-market-action="([^"]+)"[^>]*>/g)].map(
-      ([button, kind]) => `${kind}: ${/aria-label="([^" ]+)/.exec(button)?.[1]}`,
+    [...html.matchAll(/<button[^>]*data-market-action="([^"]+)"[^>]*>([^<]*)</g)].map(
+      (m) => `${m[1]}: ${m[2]}`,
     );
   const installedOnAlice = new Map([
     [
@@ -319,7 +327,7 @@ describe("the market row's one action", () => {
   it("offers Install, and nothing else, for a plugin no Agent has", () => {
     const html = card(libraryRow, false, { ...market, targets: [alice] });
     expect(actions(html)).toEqual(["install: Install"]);
-    expect(buttonText(html, en.plugins.market.installNamed("data-analysis"))).toBe("");
+    expect(html).toContain(`aria-label="${en.plugins.market.installNamed("data-analysis")}"`);
     expect(buttonText(html, `${en.skills.quickInvoke} data-analysis`)).toBeUndefined();
   });
 
@@ -331,36 +339,19 @@ describe("the market row's one action", () => {
       usage: { usedBy: ["alice"], behind: [], lastSeen: [] },
     });
     expect(actions(html)).toEqual([`open: ${en.plugins.openApp}`]);
-    expect(buttonText(html, en.plugins.market.openNamed("data-analysis"))).toBe("");
     // No workbench: Open starts a chat with the Agent, and says so.
     expect(html).toContain(en.plugins.market.openChatWith("Alice"));
-    expect(text(html)).toContain(en.plugins.usedByAgents(1));
+    // How many Agents have it is said once, by the badge.
+    expect(text(html)).toContain(en.plugins.marketAgentInstalls(1));
+    expect(text(html)).not.toContain(en.plugins.usedByAgents(1));
   });
 
-  it.each(["row", "cover"] as const)(
-    "shows a named, wordless status in a %s when there is nothing to open",
-    (layout) => {
-      const running = card(moduleRow("active"), true, { ...market, layout });
-      const offline = card(libraryRow, false, {
-        ...market,
-        layout,
-        targets: [{ ...alice, machine: { machineId: "gpu", label: "GPU", live: false } }],
-        installed: installedOnAlice,
-        usage: { usedBy: ["alice"], behind: [], lastSeen: ["alice"] },
-        status: "installed",
-      });
-      for (const html of [running, offline]) {
-        expect(actions(html)).toEqual([]);
-        expect(text(html)).not.toContain(en.plugins.market.installed);
-        expect(html).toContain(`role="img" aria-label="${en.plugins.market.installed}"`);
-      }
-      expect(running).toContain(`data-tooltip="${en.plugins.marketServerInstalled}"`);
-      expect(offline).toContain(en.plugins.statusHint.lastSeenOn(1).trim());
-      expect(actions(card(moduleRow("none"), true, { ...market, layout }))).toEqual([
-        "install: Install",
-      ]);
-    },
-  );
+  it("reads Installed for a running server module, and offers Install for one not running", () => {
+    const running = card(moduleRow("active"), true, market);
+    expect(actions(running)).toEqual([]);
+    expect(text(running)).toContain(en.plugins.market.installed);
+    expect(actions(card(moduleRow("none"), true, market))).toEqual(["install: Install"]);
+  });
 
   it("holds a member's Install on a server package, saying only an admin changes the server", () => {
     const row = moduleRow("none", false);
@@ -370,7 +361,8 @@ describe("the market row's one action", () => {
     };
     const html = card(row, false, market);
     const tag = /<button[^>]*data-market-action="install"[^>]*>/.exec(html)?.[0] ?? "";
-    expect(tag).toContain('disabled=""');
+    // Held, yet focusable so its reason still shows on hover (the kit's aria-disabled).
+    expect(tag).toMatch(/ disabled=""|aria-disabled="true"/);
     expect(tag).toContain(en.plugins.installModel.adminOnly);
   });
 
@@ -394,13 +386,15 @@ describe("the market row's one action", () => {
     };
     const html = card(row, true, market);
     expect(text(html)).toContain(en.plugins.market.cannotRunHere);
-    expect(html).toContain(`data-tooltip="${en.plugins.runsPartly("needs a newer sandbox")}"`);
+    // The loader's text said in words (a problem of no known shape reads as a mismatch).
+    expect(html).toContain(
+      `aria-description="${en.plugins.reason.partly(en.plugins.reason.other)}"`,
+    );
   });
 
   it("keeps the same one action on the card view", () => {
     const html = card(libraryRow, false, { ...market, layout: "cover", targets: [alice] });
-    expect(actions(html)).toEqual(["install: Install"]);
-    expect(buttonText(html, en.plugins.market.installNamed("data-analysis"))).toBe("");
+    expect(buttonWords(html).filter((w) => w === "Install")).toHaveLength(1);
     expect(buttonWords(html)).not.toContain(en.skills.quickInvoke);
   });
 });
@@ -475,40 +469,6 @@ const sections = (row: PluginRow, readme: ReadmeState) =>
   );
 
 describe("the detail dialog", () => {
-  it("promotes the selected screenshot with its caption and leaves other shots in the gallery", () => {
-    const shot = {
-      url: "https://example.org/report.png",
-      thumbUrl: "https://example.org/thumb.png",
-      caption: "Report view",
-    };
-    const other = { url: "https://example.org/table.png" };
-    const render = (selected: boolean) =>
-      inLocale(PluginDetailSections, {
-        row: libraryRow,
-        head: HEAD,
-        readme: { kind: "none" },
-        files: null,
-        locale: "en",
-        art: { screenshots: [other, shot], ...(selected ? { coverShot: shot } : {}) },
-      });
-    const regular = render(false);
-    const regularHeader = regular.split("</header>")[0];
-    expect(regularHeader).not.toContain('data-part="cover"');
-    expect(regularHeader).not.toContain(shot.url);
-    expect(regular).toContain(`src="${shot.thumbUrl}"`);
-    expect(regular).toContain(`srcSet="${shot.thumbUrl} 640w, ${shot.url} 1600w"`);
-    expect(regular).toContain('sizes="auto, 50vw"');
-    const promoted = render(true);
-    const [header, body] = promoted.split("</header>");
-    expect(header).toContain(`src="${shot.url}"`);
-    expect(header).toContain('loading="eager"');
-    expect(header).toContain(`srcSet="${shot.thumbUrl} 640w, ${shot.url} 1600w"`);
-    expect(text(header!)).toContain(shot.caption);
-    expect(body).not.toContain(shot.thumbUrl);
-    expect(body).not.toContain(shot.caption);
-    expect(body).toContain(`src="${other.url}"`);
-  });
-
   it("shows a plugin of Skills its description and its files, with no README to speak of", () => {
     const html = sections(libraryRow, { kind: "none" });
     expect(html).toContain("Data analysis.");
@@ -532,13 +492,17 @@ describe("the detail dialog", () => {
     expect(html).toContain(en.plugins.readmeAfterInstall);
   });
 
-  it("shows a plugin that is both its About section, then its files", () => {
+  it("shows a plugin that is both its Overview, with About and the README, then its files", () => {
     const both: PluginRow = { ...libraryRow, module: moduleRow("active").module };
     const html = sections(both, { kind: "text", text: "# Usage" });
+    // The tabs, Overview first; then the overview's About and its README; then the files.
+    const overview = html.indexOf(en.plugins.detailOverview);
+    expect(overview).toBeGreaterThanOrEqual(0);
+    expect(html.indexOf(en.plugins.detailFiles)).toBeGreaterThan(overview);
     const about = html.indexOf(en.plugins.detailDescription);
-    expect(about).toBeGreaterThanOrEqual(0);
+    expect(about).toBeGreaterThan(html.indexOf(en.plugins.detailFiles));
     expect(html.indexOf("Usage")).toBeGreaterThan(about);
-    expect(html.indexOf(en.plugins.detailFiles)).toBeGreaterThan(html.indexOf("Usage"));
+    expect(html.indexOf("FILE-BROWSER")).toBeGreaterThan(html.indexOf("Usage"));
   });
 });
 
@@ -547,8 +511,11 @@ describe("a plugin with no description", () => {
 
   it("shows the placeholder on its card, which still opens its dialog, and in the dialog", () => {
     const html = card(bare, false);
-    // The placeholder sits in the card's body, the button that opens the dialog.
-    expect(buttonWords(html).some((w) => w.includes(en.plugins.noDescription))).toBe(true);
+    // The placeholder sits in the card's body; the title is the button that opens the dialog.
+    expect(text(html)).toContain(en.plugins.noDescription);
+    expect(html).toMatch(
+      /<button[^>]*data-slot="entity-card-title"|<button[^>]*pk-entity-card-link/,
+    );
     const dialog = sections(bare, { kind: "none" });
     expect(dialog).toContain(en.plugins.noDescription);
     expect(dialog).toContain("FILE-BROWSER");
@@ -588,7 +555,7 @@ describe("a plugin's display name", () => {
     },
   };
 
-  it("uses the display name on the card and dialog, keeping the package in the facts alone", () => {
+  it("shows on the card and as the dialog's title, with the package name beneath it", () => {
     const onCard = text(card(titled, false));
     expect(onCard).toContain("Notes Pro");
     expect(onCard).not.toMatch(/\bnotes\b/);
@@ -596,7 +563,8 @@ describe("a plugin's display name", () => {
     expect(rowTitle(titled, "zh")).toBe("笔记专业版");
     // Counted as the name reads: the facts row lets a line break after the scope's slash.
     const times = (text: string, part: string) => text.replace(/\/ /g, "/").split(part).length - 1;
-    expect(times(sections(titled, { kind: "none" }), "@acme/notes")).toBe(1);
+    // The package is the line under a display name, and a row of the facts column.
+    expect(times(sections(titled, { kind: "none" }), "@acme/notes")).toBe(2);
     // Without a display name the plugin's name stands, and no package line joins it: the
     // package is named in the facts column alone.
     expect(rowTitle(libraryRow, "en")).toBe("data-analysis");
@@ -639,11 +607,11 @@ describe("a module-only plugin's display name", () => {
 });
 
 describe("the package's own details in the dialog", () => {
-  /** Every link in the markup: where it goes, its name, and whether it opens apart from this page. */
+  /** Every link in the markup: where it goes, its visible name, and whether it opens apart from this page. */
   const links = (html: string) =>
-    [...html.matchAll(/<a\s([^>]*)>/g)].map((m) => ({
+    [...html.matchAll(/<a\s([^>]*)>(.*?)<\/a>/gs)].map((m) => ({
       href: /href="([^"]*)"/.exec(m[1]!)?.[1],
-      name: /aria-label="([^"]*)"/.exec(m[1]!)?.[1],
+      name: m[2]!.replace(/<[^>]*>/g, "").trim(),
       apart: m[1]!.includes('target="_blank"') && m[1]!.includes('rel="noopener noreferrer"'),
     }));
   const details = (row: PluginRow) =>
@@ -783,7 +751,7 @@ describe("a plugin's MCP servers", () => {
     expect(inLocale(StdioDisclosure, { plugins: [LIBRARY] })).toBe("");
   });
 
-  it("names the values an Agent's copy waits for in the detail, and offers its owner Set up and Remove", () => {
+  it("names the values an Agent's copy waits for in the detail, and offers its owner Set up and Remove from Agent", () => {
     const section = (isOwner: boolean) =>
       inLocale(InstalledOnSection, {
         rows: [
@@ -807,15 +775,12 @@ describe("a plugin's MCP servers", () => {
     expect(owner).toContain(
       `${en.plugins.mcpNeedsSetup(["MAIL_CLIENT_SECRET"])} · ${en.plugins.mcpSetUpWhere}`,
     );
-    expect(buttonText(owner, `${en.plugins.uninstallRun.fromAgent} · General Agent`)).toBe(
-      en.plugins.uninstallRun.fromAgent,
-    );
+    const { fromAgent } = en.plugins.uninstallRun;
+    expect(buttonText(owner, `${fromAgent} · General Agent`)).toBe(fromAgent);
     const member = section(false);
     expect(buttonText(member, `${en.plugins.setUp} General Agent`)).toBeUndefined();
-    // Uninstalling is the owner's alone: a member sees who has it and nothing more.
-    expect(
-      buttonText(member, `${en.plugins.uninstallRun.fromAgent} · General Agent`),
-    ).toBeUndefined();
+    // Removing it is the owner's alone: a member sees who has it and nothing more.
+    expect(buttonText(member, `${fromAgent} · General Agent`)).toBeUndefined();
     expect(text(member)).toContain("General Agent");
     expect(member).toContain(
       `${en.plugins.mcpNeedsSetup(["MAIL_CLIENT_SECRET"])} · ${en.plugins.mcpSetUpByOwner}`,

@@ -36,13 +36,16 @@
  *   has no task_end or abort behind it: a restart's abort settles it, whatever the notes say.
  * - Given a child whose records this page does not hold, then the server's listing answers;
  *   given one whose records it holds, then the records decide, whatever the listing says.
+ * - Given a run was stopped, or its request failed for good, then its node says so until it runs
+ *   again, the parent's and each child's by itself.
  */
 import { describe, expect, it, vi } from "vitest";
 import {
+  abortEvent,
   approvalDecision,
   assistantText,
   imageUrlMessage,
-  abortEvent,
+  requestEnd,
   sessionMeta,
   taskBegin,
   taskEnd,
@@ -123,6 +126,64 @@ function endTask(m: StreamModel, ...origin: string[]): void {
 function at<M extends AmspRecord>(msg: M, ts: string): M {
   return { ...msg, timestamp: ts };
 }
+
+describe("how a node's run ended", () => {
+  const outcomes = (m: StreamModel, running = false) =>
+    Object.fromEntries(extractTopology(m, "root", running).map((n) => [n.sessionId, n.outcome]));
+
+  it("tells a failed and a stopped child apart from their parent, which finished", () => {
+    const m = createStreamModel();
+    pushMessage(m, userText("go"));
+    for (const [id, end] of [
+      ["refused", requestEnd("fatal", { errorCode: "auth", errorMessage: "No." })],
+      ["given-up", requestEnd("retryable", { errorCode: "network" })],
+      ["cut-off", abortEvent()],
+      ["fine", requestEnd("completed")],
+    ] as const) {
+      spawnChild(m, `call-${id}`, id);
+      pushMessage(m, withOrigin(userText("work"), id));
+      pushMessage(m, withOrigin(assistantText("Looking."), id));
+      pushMessage(m, withOrigin(end, id));
+      pushMessage(
+        m,
+        toolCallOutput({ output: "over", toolCallId: `call-${id}`, status: "completed" }),
+      );
+    }
+    pushMessage(m, assistantText("Two of them did not finish."));
+    pushMessage(m, requestEnd("completed"));
+    expect(outcomes(m)).toEqual({
+      root: undefined,
+      refused: "failed",
+      "given-up": "failed",
+      "cut-off": "stopped",
+      fine: undefined,
+    });
+  });
+
+  it("tells the parent's own end, until it goes on", () => {
+    const m = createStreamModel();
+    pushMessage(m, userText("go"));
+    spawnChild(m, "call", "child");
+    pushMessage(m, withOrigin(assistantText("Found it."), "child"));
+    pushMessage(m, toolCallOutput({ output: "over", toolCallId: "call", status: "completed" }));
+    pushMessage(m, abortEvent());
+    expect(outcomes(m)).toEqual({ root: "stopped", child: undefined });
+    pushMessage(m, assistantText("Here it is."));
+    pushMessage(m, requestEnd("completed"));
+    expect(outcomes(m)).toEqual({ root: undefined, child: undefined });
+  });
+
+  it("keeps a stopped Task's mark when a later message pins its graph", () => {
+    const m = createStreamModel();
+    pushMessage(m, userText("go"));
+    spawnChild(m, "call", "child");
+    pushMessage(m, withOrigin(abortEvent(), "child"));
+    pushMessage(m, abortEvent());
+    pushMessage(m, userText("thanks"));
+    pushMessage(m, assistantText("Any time."));
+    expect(outcomes(m, true)).toEqual({ root: "stopped", child: "stopped" });
+  });
+});
 
 describe("extractTopology", () => {
   it("keeps an earlier running child visible beside the latest task's children", () => {

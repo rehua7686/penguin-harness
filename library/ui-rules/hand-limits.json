@@ -1,0 +1,220 @@
+{
+  "library/agent": {
+    "box": 3,
+    "frame": 19,
+    "reach": 3,
+    "resized": 9,
+    "size": 2,
+    "twin": 1
+  },
+  "library/model": {
+    "box": 5,
+    "color": 1,
+    "excused-role": 5,
+    "forced": 10,
+    "frame": 3,
+    "reach": 5,
+    "resized": 4,
+    "size": 4,
+    "svg": 1,
+    "width": 1
+  },
+  "library/observability": {
+    "box": 1,
+    "frame": 1,
+    "resized": 1
+  },
+  "library/organization": {
+    "box": 8,
+    "excused-raw-control": 1,
+    "excused-width": 1,
+    "forced": 1,
+    "frame": 6,
+    "reach": 3,
+    "repeat": 2,
+    "resized": 12,
+    "size": 5,
+    "svg": 1,
+    "twin": 1,
+    "width": 7
+  },
+  "library/plugin": {
+    "box": 8,
+    "forced": 1,
+    "frame": 7,
+    "reach": 6,
+    "resized": 15,
+    "size": 3,
+    "svg": 1,
+    "twin": 2
+  },
+  "library/session": {
+    "box": 11,
+    "color": 2,
+    "excused-raw-control": 1,
+    "forced": 5,
+    "frame": 15,
+    "reach": 26,
+    "resized": 15,
+    "size": 27,
+    "svg": 2,
+    "twin": 4,
+    "width": 27
+  },
+  "library/setting": {
+    "box": 3,
+    "excused-box": 9,
+    "excused-color": 1,
+    "excused-frame": 3,
+    "excused-role": 2,
+    "excused-size": 13,
+    "excused-width": 5,
+    "frame": 4,
+    "resized": 11
+  },
+  "library/terminal": {
+    "frame": 3,
+    "role": 1,
+    "size": 3
+  },
+  "library/trace": {
+    "frame": 1,
+    "size": 1
+  },
+  "library/workbench": {
+    "frame": 4,
+    "resized": 1,
+    "size": 3,
+    "svg": 1
+  },
+  "library/workspace": {
+    "box": 10,
+    "forced": 9,
+    "frame": 6,
+    "reach": 14,
+    "resized": 2,
+    "size": 14,
+    "width": 11
+  },
+  "packages/desktop": {
+    "css": 7,
+    "reach": 1
+  },
+  "packages/kit": {
+    "color": 28,
+    "excused-resized": 1,
+    "forced": 61,
+    "resized": 2,
+    "shadow": 14,
+    "size": 84,
+    "width": 24
+  },
+  "packages/kit-site": {
+    "box": 165,
+    "css": 1,
+    "fixed-color": 23,
+    "forced": 10,
+    "frame": 14,
+    "kit-class": 4,
+    "page-background": 5,
+    "px-text": 48,
+    "raw-control": 2,
+    "raw-z-index": 3,
+    "reach": 17,
+    "reduced-motion": 1,
+    "repeat": 19,
+    "resized": 36,
+    "role": 1,
+    "shadow": 4,
+    "size": 136,
+    "small-text": 20,
+    "svg": 3,
+    "twin": 7,
+    "width": 4
+  },
+  "packages/kit-site/src/blocks": {
+    "box": 3,
+    "frame": 1,
+    "page-background": 1,
+    "px-text": 1,
+    "repeat": 4,
+    "resized": 2,
+    "size": 1
+  },
+  "packages/kit-site/src/cards": {
+    "box": 2,
+    "frame": 1,
+    "px-text": 3,
+    "reach": 2,
+    "repeat": 1,
+    "size": 5
+  },
+  "packages/kit-site/src/charts": {
+    "fixed-color": 1,
+    "frame": 2,
+    "reach": 3,
+    "resized": 1,
+    "size": 14
+  },
+  "packages/kit-site/src/content": {
+    "fixed-color": 56,
+    "image-alt": 2,
+    "resized": 2
+  },
+  "packages/kit-site/src/examples": {
+    "box": 26,
+    "browser-dialog": 1,
+    "color": 1,
+    "css": 5,
+    "fixed-color": 37,
+    "fixed-font": 3,
+    "forced": 5,
+    "frame": 10,
+    "kit-class": 3,
+    "page-background": 1,
+    "px-text": 13,
+    "raw-z-index": 8,
+    "reach": 14,
+    "reduced-motion": 2,
+    "repeat": 31,
+    "resized": 42,
+    "size": 49,
+    "small-text": 4,
+    "svg": 4,
+    "width": 4
+  },
+  "packages/web": {
+    "box": 11,
+    "color": 8,
+    "css": 87,
+    "excused-raw-control": 1,
+    "excused-role": 1,
+    "forced": 8,
+    "frame": 13,
+    "reach": 1,
+    "resized": 12,
+    "size": 19,
+    "twin": 2,
+    "width": 17
+  },
+  "plugins/backup": {
+    "resized": 4
+  },
+  "plugins/browser-automation": {
+    "box": 2,
+    "css": 6,
+    "frame": 2,
+    "reach": 1,
+    "size": 2,
+    "svg": 1
+  },
+  "plugins/storage": {
+    "frame": 2,
+    "resized": 1
+  },
+  "plugins/use-bento-slides": {
+    "css": 17,
+    "excused-color": 2,
+    "excused-size": 1
+  }
+}

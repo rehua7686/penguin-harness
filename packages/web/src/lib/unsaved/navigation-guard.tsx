@@ -1,7 +1,7 @@
 /**
  * The route half of the unsaved-changes guard: while any form holds unsaved edits, a navigation
  * that would leave the current page asks first, through the same prompt every other leave uses
- * (the shared UI package's `UnsavedChangesHost`).
+ * (unsaved-prompt.tsx, the kit's `AlertDialog`).
  *
  * One `useBlocker` on the data router catches every navigation the app makes — a sidebar link,
  * `navigate()` from any feature, a `<Navigate>` redirect, a `?tab=` switch (a replace), and the
@@ -16,7 +16,8 @@
 import { useEffect } from "react";
 import { useBlocker, type BlockerFunction } from "react-router";
 
-import { confirmDiscard, discardUnsaved, hasUnsaved } from "@prismshadow/penguin-ui";
+import { confirmDiscard, discardUnsaved, hasUnsaved } from "@prismshadow/penguin-kit";
+import "./join-forms";
 
 /** Whether this navigation leaves the page while a form holds unsaved edits. */
 export const leavesUnsavedForm: BlockerFunction = ({ currentLocation, nextLocation }) =>
