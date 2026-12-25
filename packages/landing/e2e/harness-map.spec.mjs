@@ -1,0 +1,272 @@
+/** The Harness Map as its readers meet it: the head, the features, the drawer and the folded parts. */
+import { expect, test } from "@playwright/test";
+
+const features = (page) => page.locator("#features");
+const feature = (page, name) => features(page).getByRole("button", { name, exact: true });
+const drawer = (page) => page.getByRole("complementary", { name: "Details" });
+const title = (page) => drawer(page).getByRole("heading", { level: 2 });
+const examples = (page) => features(page).getByRole("region", { name: "Follow an example" });
+
+async function open(page, path = "/map/", { locale = "en", width = 1440, height = 900 } = {}) {
+  await page.setViewportSize({ width, height });
+  await page.addInitScript((lang) => localStorage.setItem("penguin-site.lang", lang), locale);
+  await page.goto(path);
+  // The late chunk brings the examples: with them the page has its whole height.
+  await expect(page.locator(".ft-examples li")).toHaveCount(3);
+  await page.evaluate(() => document.fonts.ready);
+}
+
+/** Text of the page that is cut off or lies over other text. */
+const untidy = (page) =>
+  page.evaluate(() => {
+    const root = document.querySelector(".map");
+    const faults = [];
+    const lines = [];
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) {
+      const node = walk.currentNode;
+      const parent = node.parentElement;
+      if (!node.data.trim() || parent.closest(".sr-only, svg, .runs, aside, [aria-hidden=true]"))
+        continue;
+      if (!parent.checkVisibility({ visibilityProperty: true })) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const row = parent.closest(".ft-parts")?.getBoundingClientRect();
+      for (const rect of range.getClientRects()) {
+        // A word that has no room in its row is left out whole.
+        if (row && rect.top >= row.bottom - 2) continue;
+        if (row && rect.right > row.right + 1) faults.push(`cut: ${node.data}`);
+        lines.push({ node, rect });
+      }
+      for (let at = parent; at !== root; at = at.parentElement)
+        if (
+          !at.matches(".ft-parts") &&
+          getComputedStyle(at).overflowX !== "visible" &&
+          at.scrollWidth > at.clientWidth + 1
+        )
+          faults.push(`cut: ${node.data}`);
+    }
+    lines.sort((a, b) => a.rect.top - b.rect.top);
+    for (const [i, a] of lines.entries())
+      for (const b of lines.slice(i + 1)) {
+        if (b.rect.top > a.rect.bottom) break;
+        if (a.node === b.node) continue;
+        const w = Math.min(a.rect.right, b.rect.right) - Math.max(a.rect.left, b.rect.left);
+        const h = Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top);
+        if (w > 1 && h > 5) faults.push(`over: ${a.node.data} / ${b.node.data}`);
+      }
+    if (document.documentElement.scrollWidth > innerWidth) faults.push("the page scrolls sideways");
+    return faults;
+  });
+
+for (const width of [1920, 1440, 1024, 390])
+  for (const locale of ["zh", "en"])
+    test(`no text is cut or covered, and nothing scrolls sideways, ${width} ${locale}`, async ({
+      page,
+    }) => {
+      await open(page, "/map/", { locale, width });
+      expect(await untidy(page)).toEqual([]);
+    });
+
+test("the page stands on the same edge as the navigation bar", async ({ page }) => {
+  for (const width of [1920, 1440, 1024, 390]) {
+    await open(page, "/map/", { width });
+    const logo = await page.getByRole("banner").getByRole("link").first().boundingBox();
+    const head = await page.getByRole("heading", { level: 1 }).boundingBox();
+    expect(Math.abs(head.x - logo.x), `at ${width}`).toBeLessThanOrEqual(1);
+  }
+});
+
+test("the first screen shows two whole groups of features", async ({ page }) => {
+  for (const locale of ["zh", "en"]) {
+    await open(page, "/map/", { locale });
+    const second = await features(page).locator(".ft-group").nth(1).boundingBox();
+    expect(second.y + second.height, locale).toBeLessThanOrEqual(900);
+  }
+});
+
+test("a feature opens its details: what it is for first, a developer's folded", async ({
+  page,
+}) => {
+  await open(page);
+  await feature(page, "Chat").click();
+  await expect(page).toHaveURL(/\/map\/capabilities\/chat\/$/);
+  await expect(title(page)).toContainText("Chat");
+  await expect(feature(page, "Chat")).toHaveAttribute("aria-pressed", "true");
+  await expect(drawer(page).getByRole("heading", { name: "What you can do" })).toBeVisible();
+  await expect(drawer(page).getByRole("link", { name: "Chat guide" })).toBeVisible();
+  const session = drawer(page).getByRole("link", { name: "session/", exact: true });
+  await expect(session).toBeHidden();
+  await drawer(page).getByText("For developers").click();
+  await session.click();
+  await expect(page).toHaveURL(/\/map\/libraries\/session\/$/);
+  await expect(title(page)).toHaveText("session");
+
+  await page.goBack();
+  await expect(title(page)).toContainText("Chat");
+  await page.goBack();
+  await expect(page).toHaveURL(/\/map\/$/);
+  await expect(drawer(page)).toHaveCount(0);
+});
+
+test("a part of a feature leads back to it, and its feature stays marked", async ({ page }) => {
+  await open(page, "/map/capabilities/chat/approvals/");
+  await expect(feature(page, "Chat")).toHaveAttribute("aria-pressed", "true");
+  await drawer(page).getByRole("link", { name: "Chat", exact: true }).first().click();
+  await expect(page).toHaveURL(/\/map\/capabilities\/chat\/$/);
+});
+
+test("the choice again, Escape, the cross or the empty page closes the drawer", async ({
+  page,
+}) => {
+  await open(page);
+  const chat = feature(page, "Chat");
+  for (const close of [
+    () => chat.click(),
+    () => page.keyboard.press("Escape"),
+    () => drawer(page).getByRole("button", { name: "Close" }).click(),
+    () => page.getByRole("heading", { level: 1 }).click(),
+  ]) {
+    await chat.click();
+    await expect(drawer(page)).toBeVisible();
+    await close();
+    await expect(drawer(page)).toHaveCount(0);
+    await expect(page).toHaveURL(/\/map\/$/);
+  }
+});
+
+test("works from the keyboard: the drawer takes it, and gives it back", async ({ page }) => {
+  await open(page);
+  await feature(page, "Session").focus();
+  await page.keyboard.press("Enter");
+  await expect(drawer(page)).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(drawer(page).getByRole("button", { name: "Close" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(feature(page, "Session")).toBeFocused();
+});
+
+test("a screen reader finds the groups, and hears a feature's name and what it does", async ({
+  page,
+}) => {
+  await open(page);
+  for (const group of ["Talk", "Set up", "Hands on", "Keep running"])
+    await expect(
+      features(page).getByRole("region", { name: group }).getByRole("listitem"),
+    ).toHaveCount(4);
+  await expect(feature(page, "Terminal")).toHaveAccessibleDescription(/\w+ \w+/);
+});
+
+test("an address opens on its place; one that has gone, on the nearest", async ({ page }) => {
+  await open(page, "/map/libraries/session/");
+  await expect(title(page)).toHaveText("session");
+  await page.goto("/map/capabilities/chat/no-such-place/");
+  await expect(page).toHaveURL(/\/map\/capabilities\/chat\/$/);
+});
+
+test("a link to a feature brings its tile into sight", async ({ page }) => {
+  await open(page, "/map/capabilities/resources/", { height: 600 });
+  await expect(feature(page, "Resources")).toBeInViewport({ ratio: 1 });
+});
+
+test("finds a place by name, and marks what holds it", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press("Control+k");
+  await expect(page.getByRole("combobox", { name: "Find a place on the map" })).toBeFocused();
+  await page.keyboard.type("compaction");
+  await expect(page.getByRole("option").first()).toContainText(/compaction/i);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/map\/capabilities\/session\/compaction\/$/);
+  await expect(title(page)).toHaveText(/compaction/i);
+  await expect(feature(page, "Session")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("the search button opens the same search", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: /^Find a feature/ }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: /^Find a feature/ })).toBeFocused();
+});
+
+test("an example goes step by step, and numbers the features it passes", async ({ page }) => {
+  await open(page);
+  await examples(page).getByRole("button").first().click();
+  await expect(page).toHaveURL(/example=.+&step=1$/);
+  await expect(features(page).locator(".map-mark").first()).toBeVisible();
+  await drawer(page).getByRole("button", { name: "Next" }).click();
+  await expect(page).toHaveURL(/step=2$/);
+  await expect(drawer(page).locator('[aria-current="step"]')).toContainText("2");
+  await page.goBack();
+  await expect(page).toHaveURL(/step=1$/);
+});
+
+test("the head and the first step lead to the download", async ({ page }) => {
+  for (const link of [
+    (map) => map.locator(".map-top").getByRole("link", { name: "Download" }),
+    (map) => features(map).getByRole("listitem").filter({ hasText: "1" }).getByRole("link"),
+  ]) {
+    await open(page);
+    await link(page).first().click();
+    await expect(page).toHaveURL(/\/download\/$/);
+  }
+});
+
+test("a drawer that goes on below says so, until its end is in sight", async ({ page }) => {
+  await open(page, "/map/capabilities/session/", { height: 700 });
+  const below = drawer(page).locator(".map-below");
+  await expect(below).toBeVisible();
+  await drawer(page).evaluate((at) => at.scrollTo(0, at.scrollHeight));
+  await expect(below).toBeHidden();
+});
+
+test("copies the setup prompt", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await open(page);
+  await page
+    .locator(".map-top")
+    .getByRole("button", { name: /copy setup prompt/ })
+    .click();
+  await expect(page.locator(".map-top .map-copy")).toContainText("Copied");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
+    "https://github.com/Prism-Shadow/penguin-harness",
+  );
+});
+
+test("copies the setup prompt where the browser has no Clipboard API", async ({ page }) => {
+  // A page served over plain http from another computer has none.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { value: undefined });
+    document.addEventListener("copy", () => {
+      window.copiedText = document.activeElement?.value;
+    });
+  });
+  await open(page);
+  await page
+    .locator(".map-top")
+    .getByRole("button", { name: /copy setup prompt/ })
+    .click();
+  await expect(page.locator(".map-top .map-copy")).toContainText("Copied");
+  expect(await page.evaluate(() => window.copiedText)).toContain(
+    "https://github.com/Prism-Shadow/penguin-harness",
+  );
+});
+
+test("what is good to know is closed until it is asked for", async ({ page }) => {
+  await open(page);
+  const parts = page.locator("#know details");
+  await expect(parts).toHaveCount(3);
+  for (const part of await parts.all()) {
+    await expect(part).not.toHaveAttribute("open");
+    await part.locator("summary").click();
+    await expect(part).toHaveAttribute("open", "");
+  }
+  expect(await untidy(page)).toEqual([]);
+});
+
+test("the text of a place stays when it cannot be formatted", async ({ page }) => {
+  await page.route(/map-markdown/, (route) => route.abort());
+  // Built, the site first loads the page afresh once, in case it was a new release.
+  await page.goto("/map/capabilities/chat/");
+  await expect(page.locator(".map-about p").first()).not.toBeEmpty();
+});
